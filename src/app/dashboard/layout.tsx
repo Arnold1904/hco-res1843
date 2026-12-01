@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   Building2,
+  CalendarClock,
   ClipboardList,
   LogOut,
   QrCode,
+  ShieldCheck,
   Stethoscope,
   UserCheck,
 } from "lucide-react";
@@ -27,9 +29,19 @@ const NAV_ITEMS = [
     icon: QrCode,
   },
   {
+    href: "/dashboard/seguimientos",
+    label: "Seguimientos",
+    icon: CalendarClock,
+  },
+  {
     href: "/dashboard/empresas",
-    label: "Empresas y EST",
+    label: "Empresas y Perfiles",
     icon: Building2,
+  },
+  {
+    href: "/dashboard/auditoria",
+    label: "Auditoría",
+    icon: ShieldCheck,
   },
   {
     href: "/dashboard/perfil",

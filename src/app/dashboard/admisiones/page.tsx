@@ -5,6 +5,7 @@ import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import { createClient } from "@/lib/supabase/client";
 import { getErrorMessage } from "@/lib/utils";
+import { registrarEventoAuditoria } from "@/lib/auditoria";
 import {
   CLASES_RIESGO_ARL,
   DOMINANCIAS,
@@ -22,6 +23,7 @@ import type {
   ClaseRiesgoARL,
   Empresa,
   IpsSede,
+  PerfilCargo,
   Sexo,
   TipoEvaluacion,
 } from "@/types/hco";
@@ -74,8 +76,13 @@ export default function AdmisionesPage() {
   const [telefono, setTelefono] = useState("");
   const [email, setEmail] = useState("");
   const [direccion, setDireccion] = useState("");
+  const [ciudadResidencia, setCiudadResidencia] = useState("");
   const [contactoEmergencia, setContactoEmergencia] = useState("");
   const [parentescoEmergencia, setParentescoEmergencia] = useState("");
+
+  // Perfiles de cargo por empresa
+  const [perfilesCargo, setPerfilesCargo] = useState<PerfilCargo[]>([]);
+  const [perfilCargoId, setPerfilCargoId] = useState("");
 
   // Atención
   const [ipsSedeId, setIpsSedeId] = useState("");
@@ -159,6 +166,29 @@ export default function AdmisionesPage() {
     loadCatalogs();
   }, []);
 
+  useEffect(() => {
+    if (!empresaUsuariaId) {
+      setPerfilesCargo([]);
+      setPerfilCargoId("");
+      return;
+    }
+    const loadPerfiles = async () => {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from("perfiles_cargo")
+        .select("*")
+        .eq("empresa_id", empresaUsuariaId)
+        .order("cargo", { ascending: true });
+      if (!error && data) {
+        setPerfilesCargo(data as PerfilCargo[]);
+      } else {
+        setPerfilesCargo([]);
+      }
+      setPerfilCargoId("");
+    };
+    loadPerfiles();
+  }, [empresaUsuariaId]);
+
   const handleBuscarPaciente = async () => {
     if (!documento.trim()) {
       toast.info("Ingresa un número de documento para buscar.");
@@ -193,6 +223,7 @@ export default function AdmisionesPage() {
         setTelefono(data.telefono ?? "");
         setEmail(data.email ?? "");
         setDireccion(data.direccion ?? "");
+        setCiudadResidencia(data.ciudad_residencia ?? "");
         setContactoEmergencia(data.contacto_emergencia ?? "");
         setParentescoEmergencia(data.parentesco_emergencia ?? "");
         toast.success("Paciente encontrado y precargado.");
@@ -302,6 +333,7 @@ export default function AdmisionesPage() {
         telefono: telefono.trim() || null,
         email: email.trim() || null,
         direccion: direccion.trim() || null,
+        ciudad_residencia: ciudadResidencia.trim() || null,
         contacto_emergencia: contactoEmergencia.trim() || null,
         parentesco_emergencia: parentescoEmergencia.trim() || null,
       };
@@ -344,24 +376,46 @@ export default function AdmisionesPage() {
           .upsert({ id: user.id }, { onConflict: "id", ignoreDuplicates: true });
       }
 
+      const selectedPerfil = perfilesCargo.find((p) => p.id === perfilCargoId);
       const nowTime = new Date().toTimeString().slice(0, 5);
-      const initialClinicos = selectedSede
-        ? {
-            prestador_snapshot: {
-              razon_social: selectedSede.razon_social,
-              nit: selectedSede.nit,
-              licencia_sst_ips: selectedSede.licencia_sst_ips ?? undefined,
-              departamento: selectedSede.departamento ?? departamento,
-              ciudad: selectedSede.ciudad ?? ciudad,
-            },
-          }
-        : {};
+      const initialClinicos: Record<string, unknown> = {
+        ...(selectedSede
+          ? {
+              prestador_snapshot: {
+                razon_social: selectedSede.razon_social,
+                nit: selectedSede.nit,
+                licencia_sst_ips: selectedSede.licencia_sst_ips ?? undefined,
+                departamento: selectedSede.departamento ?? departamento,
+                ciudad: selectedSede.ciudad ?? ciudad,
+              },
+            }
+          : {}),
+        ...(selectedPerfil
+          ? {
+              info_cargo: {
+                area: selectedPerfil.area || "",
+                jornada: selectedPerfil.jornada || "Diurna",
+                horas_dia: selectedPerfil.horas_dia || "8",
+                fecha_ingreso: "",
+                antiguedad_anios: "",
+                perfil_cargo_recibido: "Sí",
+                matriz_peligros_recibida: "Sí",
+                funciones_tareas: selectedPerfil.funciones_tareas || "",
+              },
+              riesgos_cargo_actual: selectedPerfil.riesgos_gtc45 ?? [],
+              riesgos_cargo_detalle: selectedPerfil.riesgos_detalle ?? {},
+              epp_cargo_actual: selectedPerfil.epp_requeridos ?? [],
+              enfasis: selectedPerfil.enfasis_sugeridos ?? [],
+            }
+          : {}),
+      };
 
       const initialAutorreporte = {
         datos_personales_reportados: {
           telefono: telefono.trim(),
           email: email.trim(),
           direccion: direccion.trim(),
+          ciudad_residencia: ciudadResidencia.trim(),
           estrato,
           etnia,
           dominancia,
@@ -426,6 +480,15 @@ export default function AdmisionesPage() {
         codigo: atencionRes!.codigo,
         token_qr: atencionRes!.token_qr,
         pacienteNombre: `${nombres.trim()} ${apellidos.trim()}`,
+      });
+      await registrarEventoAuditoria({
+        atencionId: atencionRes!.id,
+        accion: "creacion_admision",
+        detalle: {
+          codigo: atencionRes!.codigo,
+          tipo_evaluacion: tipoEvaluacion,
+          cargo: cargo.trim(),
+        },
       });
       toast.success("Admisión creada. Comparte el código QR con el trabajador.");
     } catch (err) {
@@ -754,12 +817,21 @@ export default function AdmisionesPage() {
                 />
               </div>
 
-              <div className="space-y-1.5 md:col-span-2">
+              <div className="space-y-1.5">
                 <Label>Dirección de residencia</Label>
                 <Input
                   placeholder="Carrera 15 # 45-10"
                   value={direccion}
                   onChange={(e) => setDireccion(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Ciudad / municipio residencia</Label>
+                <Input
+                  placeholder="Bogotá D.C."
+                  value={ciudadResidencia}
+                  onChange={(e) => setCiudadResidencia(e.target.value)}
                 />
               </div>
 
@@ -872,6 +944,34 @@ export default function AdmisionesPage() {
                           {emp.razon_social} (NIT {emp.nit})
                         </option>
                       ))}
+                  </Select>
+                </div>
+              )}
+
+              {perfilesCargo.length > 0 && (
+                <div className="space-y-1.5 md:col-span-3">
+                  <Label>
+                    Plantilla de Perfil de Cargo (precarga tareas, riesgos GTC
+                    45 y EPP)
+                  </Label>
+                  <Select
+                    value={perfilCargoId}
+                    onChange={(e) => {
+                      const pid = e.target.value;
+                      setPerfilCargoId(pid);
+                      const found = perfilesCargo.find((p) => p.id === pid);
+                      if (found) setCargo(found.cargo);
+                    }}
+                  >
+                    <option value="">
+                      Sin plantilla (diligenciar cargo manualmente)...
+                    </option>
+                    {perfilesCargo.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.cargo} {p.area ? `(${p.area})` : ""} · v{p.version} (
+                        {p.riesgos_gtc45?.length ?? 0} riesgos)
+                      </option>
+                    ))}
                   </Select>
                 </div>
               )}

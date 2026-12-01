@@ -524,6 +524,30 @@ export function CertificadoAptitudPDF({
             </View>
           </View>
         </View>
+        {/* SELLO DE TIEMPO Y TRAZABILIDAD (CONCEPTO_EMPRESA fila 14) */}
+        <View
+          style={{
+            marginTop: 8,
+            flexDirection: "row",
+            justifyContent: "space-between",
+            fontSize: 6.8,
+            color: "#64748b",
+            borderTopWidth: 0.5,
+            borderTopColor: "#cbd5e1",
+            paddingTop: 4,
+          }}
+        >
+          <Text>
+            Trazabilidad: Episodio #{atencion.codigo} · N° HC {numeroHC} ·
+            Versión 1.0
+          </Text>
+          <Text>
+            Emisión:{" "}
+            {atencion.firmada_at
+              ? new Date(atencion.firmada_at).toLocaleString("es-CO")
+              : atencion.fecha}
+          </Text>
+        </View>
       </Page>
     </Document>
   );

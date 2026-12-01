@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  calcularAntiguedadAnios,
   calcularEdad,
   calcularIMC,
   clasificarTensionAHA,
   DEFAULT_AUTORREPORTE,
+  formatearExposicionesPrevias,
   getDefaultClinicalData,
 } from "../hco-mvp-config";
 import {
@@ -152,6 +154,8 @@ test("Validador de campos obligatorios bloquea cierre incompleto y aprueba histo
   clinIncompleta.signos_vitales.talla_cm = "174";
   clinIncompleta.signos_vitales.ta_sistolica = "120";
   clinIncompleta.signos_vitales.ta_diastolica = "78";
+  clinIncompleta.signos_vitales.fc_lpm = "72";
+  clinIncompleta.signos_vitales.fr_rpm = "16";
   clinIncompleta.analisis_tratamiento =
     "Paciente en condiciones funcionales para reintegro progresivo.";
 
@@ -169,4 +173,27 @@ test("Validador de campos obligatorios bloquea cierre incompleto y aprueba histo
   });
 
   assert.deepEqual(pendientesFinales, []);
+});
+
+test("Formateo de exposiciones previas (16 riesgos), cálculo de antigüedad y 15 paraclínicos estándar", () => {
+  const resumen = formatearExposicionesPrevias({
+    ruido: { expuesto: "Sí", anios: "3" },
+    polvos_fibras: { expuesto: "Sí", anios: "3" },
+    cargas_pesadas: { expuesto: "Sí", anios: "4" },
+    vibraciones: { expuesto: "No", anios: "" },
+  });
+  assert.equal(
+    resumen,
+    "Ruido (3 a), Polvos / fibras (3 a), Levantamiento de cargas pesadas (4 a)"
+  );
+
+  assert.equal(
+    calcularAntiguedadAnios("2023-06-01", new Date(2026, 11, 1)),
+    "3 año(s) y 6 mes(es)"
+  );
+
+  const clin = getDefaultClinicalData("F");
+  assert.equal(clin.paraclinicos.length, 15);
+  assert.ok(clin.paraclinicos.some((p) => p.nombre.includes("Rx de tórax")));
+  assert.ok(clin.paraclinicos.some((p) => p.nombre.includes("Alcohol y SPA")));
 });

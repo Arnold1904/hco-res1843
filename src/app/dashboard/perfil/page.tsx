@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { getErrorMessage } from "@/lib/utils";
-import type { IpsSede } from "@/types/hco";
+import type { IpsSede, RolProfesional } from "@/types/hco";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -37,6 +37,7 @@ export default function PerfilMedicoPage() {
   const [registroMedico, setRegistroMedico] = useState("");
   const [licenciaSst, setLicenciaSst] = useState("");
   const [firmaUrl, setFirmaUrl] = useState("");
+  const [rol, setRol] = useState<RolProfesional>("medico");
   const [ipsPredeterminadaId, setIpsPredeterminadaId] = useState("");
 
   // Multi-IPS / Sedes SST
@@ -80,6 +81,7 @@ export default function PerfilMedicoPage() {
         setRegistroMedico(prof.registro_medico ?? "");
         setLicenciaSst(prof.licencia_sst ?? "");
         setFirmaUrl(prof.firma_url ?? "");
+        if (prof.rol) setRol(prof.rol as RolProfesional);
         setIpsPredeterminadaId(prof.ips_predeterminada_id ?? "");
       }
 
@@ -163,8 +165,16 @@ export default function PerfilMedicoPage() {
         basePayload.ips_predeterminada_id = ipsPredeterminadaId || null;
       }
 
-      const { error } = await supabase.from("profesionales").upsert(basePayload);
-      if (error) throw error;
+      const { error } = await supabase
+        .from("profesionales")
+        .upsert({ ...basePayload, rol });
+      if (error) {
+        // Fallback si la columna rol aún no existe
+        const { error: fbErr } = await supabase
+          .from("profesionales")
+          .upsert(basePayload);
+        if (fbErr) throw fbErr;
+      }
       toast.success("Perfil profesional guardado correctamente.");
     } catch (err) {
       toast.error(getErrorMessage(err, "Error guardando perfil"));
@@ -314,7 +324,7 @@ export default function PerfilMedicoPage() {
                 />
               </div>
 
-              <div className="space-y-1.5 md:col-span-2">
+              <div className="space-y-1.5">
                 <Label htmlFor="licencia">Licencia en SST (N° y fecha)</Label>
                 <Input
                   id="licencia"
@@ -323,6 +333,25 @@ export default function PerfilMedicoPage() {
                   value={licenciaSst}
                   onChange={(e) => setLicenciaSst(e.target.value)}
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="rol">Rol de acceso (Art. 31 Res. 1843)</Label>
+                <Select
+                  id="rol"
+                  value={rol}
+                  onChange={(e) => setRol(e.target.value as RolProfesional)}
+                >
+                  <option value="medico">
+                    Médico Especialista SST (Acceso clínico completo)
+                  </option>
+                  <option value="admin">
+                    Administrador / Médico SST (Gestión y auditoría)
+                  </option>
+                  <option value="admisiones">
+                    Admisiones / Recepción (Sin acceso a datos clínicos)
+                  </option>
+                </Select>
               </div>
 
               {ipsTableAvailable && (

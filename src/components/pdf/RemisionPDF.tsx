@@ -303,7 +303,8 @@ export function RemisionPDF({
           {(clinicos.diagnosticos || []).map((dx, idx) => (
             <View
               style={
-                idx === clinicos.diagnosticos.length - 1
+                idx === clinicos.diagnosticos.length - 1 &&
+                !clinicos.otros_diagnosticos_texto
                   ? styles.trLast
                   : styles.tr
               }
@@ -328,6 +329,16 @@ export function RemisionPDF({
               </Text>
             </View>
           ))}
+          {clinicos.otros_diagnosticos_texto ? (
+            <View style={styles.trLast}>
+              <Text style={[styles.labelCell, { width: "20%" }]}>
+                Otros diagnósticos
+              </Text>
+              <Text style={[styles.valCellNoRight, { width: "80%" }]}>
+                {clinicos.otros_diagnosticos_texto}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {/* MOTIVO / RECOMENDACIONES MÉDICAS */}

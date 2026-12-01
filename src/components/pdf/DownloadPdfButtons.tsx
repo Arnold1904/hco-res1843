@@ -5,6 +5,7 @@ import { pdf } from "@react-pdf/renderer";
 import { CertificadoAptitudPDF } from "@/components/pdf/CertificadoAptitudPDF";
 import { HistoriaClinicaPDF } from "@/components/pdf/HistoriaClinicaPDF";
 import { RemisionPDF } from "@/components/pdf/RemisionPDF";
+import { registrarEventoAuditoria } from "@/lib/auditoria";
 import type {
   AtencionHCO,
   DatosAutorreporte,
@@ -54,6 +55,11 @@ export function DownloadPdfButtons({
         blob,
         `Certificado_Aptitud_${docNumber}_HCO${atencion.codigo}.pdf`
       );
+      await registrarEventoAuditoria({
+        atencionId: atencion.id,
+        accion: "descarga_pdf_certificado",
+        detalle: { codigo: atencion.codigo },
+      });
       toast.success("Certificado de Aptitud descargado (para empleador).");
     } catch (err) {
       const msg =
@@ -80,6 +86,11 @@ export function DownloadPdfButtons({
         blob,
         `Historia_Clinica_Ocupacional_${docNumber}_HCO${atencion.codigo}.pdf`
       );
+      await registrarEventoAuditoria({
+        atencionId: atencion.id,
+        accion: "descarga_pdf_hco",
+        detalle: { codigo: atencion.codigo },
+      });
       toast.success("Historia Clínica Ocupacional descargada.");
     } catch (err) {
       const msg =
@@ -106,6 +117,11 @@ export function DownloadPdfButtons({
         blob,
         `Orden_Remision_${docNumber}_HCO${atencion.codigo}.pdf`
       );
+      await registrarEventoAuditoria({
+        atencionId: atencion.id,
+        accion: "descarga_pdf_remision",
+        detalle: { codigo: atencion.codigo },
+      });
       toast.success("Orden de Remisión descargada (para el trabajador).");
     } catch (err) {
       const msg =

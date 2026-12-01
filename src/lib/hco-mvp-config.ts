@@ -241,6 +241,38 @@ export const CONCEPTOS_APTITUD = [
 export const CIE10_FRECUENTES = CATALOGO_CIE10_RES1843;
 
 /**
+ * 16 exposiciones a riesgos en trabajos anteriores o actual (Sección 4 AUTORREPORTE Excel)
+ */
+export const EXPOSICIONES_PREVIAS_EXCEL = [
+  { key: "ruido", label: "Ruido" },
+  { key: "vibraciones", label: "Vibraciones" },
+  { key: "temperaturas_extremas", label: "Temperaturas extremas" },
+  { key: "radiaciones", label: "Radiaciones" },
+  { key: "polvos_fibras", label: "Polvos / fibras" },
+  { key: "quimicos", label: "Químicos (solventes, gases, vapores)" },
+  { key: "biologicos", label: "Biológicos (fluidos, microorganismos)" },
+  { key: "cargas_pesadas", label: "Levantamiento de cargas pesadas" },
+  { key: "movimientos_repetitivos", label: "Movimientos repetitivos" },
+  { key: "posturas_prolongadas", label: "Posturas prolongadas / forzadas" },
+  { key: "trabajo_alturas", label: "Trabajo en alturas" },
+  { key: "espacios_confinados", label: "Espacios confinados" },
+  { key: "conduccion", label: "Conducción de vehículos" },
+  { key: "turnos_nocturnos", label: "Turnos nocturnos" },
+  { key: "estres_psicosocial", label: "Estrés laboral / psicosocial" },
+  { key: "riesgo_electrico", label: "Riesgo eléctrico" },
+] as const;
+
+export const TIPOS_SOPORTE_CLINICO = [
+  "Paraclínico / Laboratorio externo",
+  "Optometría / Audiometría / Espirometría",
+  "Incapacidad / Restricción vigente",
+  "Consentimiento informado firmado",
+  "Perfil del cargo / Matriz de peligros",
+  "Historia clínica / Epicrisis previa",
+  "Otro soporte",
+] as const;
+
+/**
  * 16 síntomas del autorreporte del trabajador (Sección 10 de AUTORREPORTE en Excel)
  */
 export const SINTOMAS_AUTORREPORTE = [
@@ -302,6 +334,11 @@ const DEFAULT_SINTOMAS: Record<string, "No" | "Sí"> = Object.fromEntries(
   SINTOMAS_AUTORREPORTE.map((s) => [s.key, "No"])
 );
 
+const DEFAULT_EXPOSICIONES: Record<string, { expuesto: "No" | "Sí"; anios: string }> =
+  Object.fromEntries(
+    EXPOSICIONES_PREVIAS_EXCEL.map((e) => [e.key, { expuesto: "No", anios: "" }])
+  );
+
 export const DEFAULT_AUTORREPORTE: DatosAutorreporte = {
   datos_personales_reportados: {
     telefono: "",
@@ -314,6 +351,7 @@ export const DEFAULT_AUTORREPORTE: DatosAutorreporte = {
     contacto_emergencia: "",
     parentesco_emergencia: "",
   },
+  fecha_ingreso_cargo: "",
   descripcion_tareas_actuales: "",
   primer_empleo: false,
   historia_laboral: [
@@ -326,6 +364,7 @@ export const DEFAULT_AUTORREPORTE: DatosAutorreporte = {
       epp: [],
     },
   ],
+  exposiciones_riesgos_anios: DEFAULT_EXPOSICIONES,
   accidentes_trabajo: { tiene: "No", detalle: "", verificacion: "Verificado" },
   enfermedad_laboral: { tiene: "No", detalle: "", verificacion: "Verificado" },
   incapacidades_ultimo_anio: { tiene: "No", detalle: "", verificacion: "Verificado" },
@@ -507,10 +546,10 @@ export const DEFAULT_CLINICAL_DATA: DatosClinicos = {
     perimetro_abdominal_cm: "",
     ta_sistolica: "",
     ta_diastolica: "",
-    fc_lpm: "72",
-    fr_rpm: "16",
-    sato2_pct: "98",
-    temperatura_c: "36.5",
+    fc_lpm: "",
+    fr_rpm: "",
+    sato2_pct: "",
+    temperatura_c: "",
     lateralidad: "Derecho",
   },
   revision_sistemas: {
@@ -559,18 +598,21 @@ export const DEFAULT_CLINICAL_DATA: DatosClinicos = {
     estereopsis: "Normal",
   },
   paraclinicos: [
-    { nombre: "Optometría / Visiometría", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Audiometría", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Espirometría", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Cuadro Hemático", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Glicemia", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Perfil Lipídico", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Creatinina", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Parcial de Orina", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "KOH de uñas / Coprológico", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Frotis de garganta", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Electrocardiograma", realizado: false, resultado: "No realizado", hallazgos: "" },
-    { nombre: "Prueba psicotécnica / psicológica", realizado: false, resultado: "No realizado", hallazgos: "" },
+    { nombre: "Optometría / Visiometría", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Audiometría", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Espirometría", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Cuadro Hemático", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Glicemia", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Perfil Lipídico", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Creatinina", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Parcial de Orina", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "KOH de uñas / Coprológico", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Frotis de garganta", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Rx de tórax", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Electrocardiograma", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Prueba psicotécnica / psicológica", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Prueba de equilibrio / vértigo", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
+    { nombre: "Alcohol y SPA (solo si justificado, art. 24)", realizado: false, resultado: "No realizado", hallazgos: "", consentimiento: "No aplica" },
   ],
   diagnosticos: [
     {
@@ -755,4 +797,49 @@ export function clasificarTensionAHA(
     categoria: "Normal",
     colorClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
   };
+}
+
+/**
+ * Genera el resumen legible de exposiciones previas con años acumulados
+ * (equivalente a fila 35 de HISTORIA CLINICA en HCO_Res1843_Ejemplo.xlsx).
+ */
+export function formatearExposicionesPrevias(
+  exposiciones?: Record<string, { expuesto: "No" | "Sí"; anios: string }>
+): string {
+  if (!exposiciones) return "";
+  const items: string[] = [];
+  for (const exp of EXPOSICIONES_PREVIAS_EXCEL) {
+    const val = exposiciones[exp.key];
+    if (val?.expuesto === "Sí") {
+      const aniosClean = val.anios?.trim();
+      items.push(aniosClean ? `${exp.label} (${aniosClean} a)` : exp.label);
+    }
+  }
+  return items.join(", ");
+}
+
+/**
+ * Calcula la antigüedad en el cargo en años (o meses si < 1 año) desde fecha_ingreso.
+ */
+export function calcularAntiguedadAnios(
+  fechaIngreso?: string | null,
+  referencia: Date = new Date()
+): string {
+  if (!fechaIngreso?.trim()) return "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(fechaIngreso.trim());
+  const start = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date(fechaIngreso);
+  if (Number.isNaN(start.getTime())) return "";
+
+  const diffMs = referencia.getTime() - start.getTime();
+  if (diffMs <= 0) return "0 años (Aspirante / Ingreso)";
+
+  const totalMonths = Math.floor(diffMs / (1000 * 60 * 60 * 24 * 30.4375));
+  const years = Math.floor(totalMonths / 12);
+  const months = totalMonths % 12;
+
+  if (years === 0) return `${months} mes(es)`;
+  if (months === 0) return `${years} año(s)`;
+  return `${years} año(s) y ${months} mes(es)`;
 }

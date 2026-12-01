@@ -20,6 +20,7 @@ import {
   calcularEdad,
   calcularIMC,
   clasificarTensionAHA,
+  formatearExposicionesPrevias,
 } from "@/lib/hco-mvp-config";
 import { calcularPaquetesAno } from "@/lib/hco-alertas";
 
@@ -265,6 +266,29 @@ export function HistoriaClinicaPDF({
     atencion.paciente?.direccion ||
     "—";
 
+  const ciudadRes =
+    autorreporte.datos_personales_reportados?.ciudad_residencia ||
+    atencion.paciente?.ciudad_residencia ||
+    "—";
+
+  const emailPaciente =
+    autorreporte.datos_personales_reportados?.email ||
+    atencion.paciente?.email ||
+    "—";
+
+  const contactoEmerg = [
+    autorreporte.datos_personales_reportados?.contacto_emergencia ||
+      atencion.paciente?.contacto_emergencia,
+    autorreporte.datos_personales_reportados?.parentesco_emergencia ||
+      atencion.paciente?.parentesco_emergencia,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const exposicionesPreviasStr = formatearExposicionesPrevias(
+    autorreporte.exposiciones_riesgos_anios
+  );
+
   return (
     <Document>
       <Page size="LETTER" style={styles.page}>
@@ -471,12 +495,12 @@ export function HistoriaClinicaPDF({
               · {atencion.paciente?.hijos ?? 0}
             </Text>
           </View>
-          <View style={styles.trLast}>
+          <View style={styles.tr}>
             <Text style={[styles.labelCell, { width: "14%" }]}>
               Tel. / Dirección
             </Text>
             <Text style={[styles.valCell, { width: "36%" }]}>
-              {telPaciente} · {dirPaciente}
+              {telPaciente} · {dirPaciente} ({ciudadRes})
             </Text>
             <Text style={[styles.labelCell, { width: "16%" }]}>
               EPS / AFP / ARL
@@ -484,6 +508,26 @@ export function HistoriaClinicaPDF({
             <Text style={[styles.valCellNoRight, { width: "34%" }]}>
               {atencion.eps || "—"} / {atencion.afp || "—"} /{" "}
               {atencion.arl || "—"}
+            </Text>
+          </View>
+          <View style={styles.trLast}>
+            <Text style={[styles.labelCell, { width: "16%" }]}>
+              Etnia / Dominancia
+            </Text>
+            <Text style={[styles.valCell, { width: "26%" }]}>
+              {autorreporte.datos_personales_reportados?.etnia ||
+                atencion.paciente?.etnia ||
+                "Ninguno"}{" "}
+              ·{" "}
+              {autorreporte.datos_personales_reportados?.dominancia ||
+                atencion.paciente?.dominancia ||
+                "Diestro"}
+            </Text>
+            <Text style={[styles.labelCell, { width: "18%" }]}>
+              Emergencia / Correo
+            </Text>
+            <Text style={[styles.valCellNoRight, { width: "40%" }]}>
+              {contactoEmerg || "—"} · {emailPaciente}
             </Text>
           </View>
         </View>
@@ -536,6 +580,16 @@ export function HistoriaClinicaPDF({
               </Text>
             </View>
           )}
+          {exposicionesPreviasStr ? (
+            <View style={styles.tr}>
+              <Text style={[styles.labelCell, { width: "24%" }]}>
+                Exposiciones previas (años)
+              </Text>
+              <Text style={[styles.valCellNoRight, { width: "76%" }]}>
+                {exposicionesPreviasStr}
+              </Text>
+            </View>
+          ) : null}
           <View style={styles.tr}>
             <Text style={[styles.labelCell, { width: "24%" }]}>
               Riesgos GTC 45 y niveles
@@ -974,7 +1028,11 @@ export function HistoriaClinicaPDF({
                   {p.resultado}
                 </Text>
                 <Text style={[styles.valCellNoRight, { width: "52%" }]}>
-                  {p.hallazgos || "—"}
+                  {p.consentimiento === "Negativa"
+                    ? `NEGATIVA TRABAJADOR (Art. 18): ${p.consecuencias_negativa || "Consecuencias explicadas"}`
+                    : `${p.hallazgos || "—"}${
+                        p.consentimiento === "Sí" ? " [Cons. Art. 18: Sí]" : ""
+                      }`}
                 </Text>
               </View>
             ))}
@@ -999,7 +1057,8 @@ export function HistoriaClinicaPDF({
               clinicos.diagnosticos.map((d, idx) => (
                 <View
                   style={
-                    idx === clinicos.diagnosticos.length - 1
+                    idx === clinicos.diagnosticos.length - 1 &&
+                    !clinicos.otros_diagnosticos_texto
                       ? styles.trLast
                       : styles.tr
                   }
@@ -1031,6 +1090,16 @@ export function HistoriaClinicaPDF({
                 </Text>
               </View>
             )}
+            {clinicos.otros_diagnosticos_texto ? (
+              <View style={styles.trLast}>
+                <Text style={[styles.labelCell, { width: "20%" }]}>
+                  Otros diagnósticos
+                </Text>
+                <Text style={[styles.valCellNoRight, { width: "80%" }]}>
+                  {clinicos.otros_diagnosticos_texto}
+                </Text>
+              </View>
+            ) : null}
           </View>
         </View>
 
@@ -1150,10 +1219,13 @@ export function HistoriaClinicaPDF({
           </View>
         </View>
 
-        {/* PIE DE PÁGINA NUMERADO */}
+        {/* PIE DE PÁGINA NUMERADO CON SELLO DE TIEMPO */}
         <View style={styles.pageFooter} fixed>
           <Text>
-            Historia Clínica Ocupacional Reservada · {numeroHistoria}
+            Historia Clínica Ocupacional Reservada · {numeroHistoria} · Emisión:{" "}
+            {atencion.firmada_at
+              ? new Date(atencion.firmada_at).toLocaleString("es-CO")
+              : atencion.fecha}
           </Text>
           <Text
             render={({ pageNumber, totalPages }) =>

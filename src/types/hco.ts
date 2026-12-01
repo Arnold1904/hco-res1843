@@ -38,6 +38,8 @@ export interface IpsSede {
   activa: boolean;
 }
 
+export type RolProfesional = "medico" | "admisiones" | "admin";
+
 export interface Profesional {
   id: string;
   documento: string | null;
@@ -45,6 +47,7 @@ export interface Profesional {
   registro_medico: string | null;
   licencia_sst: string | null;
   firma_url: string | null;
+  rol?: RolProfesional;
   ips_predeterminada_id?: string | null;
   ips_predeterminada?: IpsSede | null;
 }
@@ -113,11 +116,29 @@ export interface DatosPersonalesReportados {
   parentesco_emergencia: string;
 }
 
+export interface ExposicionRiesgoAnios {
+  expuesto: "No" | "Sí";
+  anios: string;
+}
+
+export type EstadoVacuna = "Sí" | "No" | "Completo" | "Incompleto" | "No sabe";
+
+export type FrecuenciaAlcohol =
+  | "No"
+  | "No consume"
+  | "Ocasional"
+  | "Ocasional (social)"
+  | "Semanal"
+  | "Frecuente"
+  | "Diario";
+
 export interface DatosAutorreporte {
   datos_personales_reportados?: DatosPersonalesReportados;
+  fecha_ingreso_cargo?: string;
   descripcion_tareas_actuales?: string;
   primer_empleo: boolean;
   historia_laboral: EmpleoPrevio[];
+  exposiciones_riesgos_anios?: Record<string, ExposicionRiesgoAnios>;
   accidentes_trabajo: AntecedenteItem;
   enfermedad_laboral: AntecedenteItem;
   incapacidades_ultimo_anio?: AntecedenteItem;
@@ -154,7 +175,7 @@ export interface DatosAutorreporte {
     tabaco_detalle: string;
     cigarrillos_dia?: string;
     anios_fumando?: string;
-    alcohol: "No" | "Ocasional" | "Frecuente";
+    alcohol: FrecuenciaAlcohol;
     spa: "No" | "Sí" | "Prefiere no responder";
     actividad_fisica: "No" | "Sí";
     actividad_frecuencia: string;
@@ -162,12 +183,12 @@ export interface DatosAutorreporte {
     pasatiempos?: string;
   };
   vacunas: {
-    tetanos: "Sí" | "No" | "No sabe";
-    fiebre_amarilla: "Sí" | "No" | "No sabe";
-    hepatitis_b: "Sí" | "No" | "No sabe";
-    influenza: "Sí" | "No" | "No sabe";
-    covid19: "Sí" | "No" | "No sabe";
-    sarampion_rubeola?: "Sí" | "No" | "No sabe";
+    tetanos: EstadoVacuna;
+    fiebre_amarilla: EstadoVacuna;
+    hepatitis_b: EstadoVacuna;
+    influenza: EstadoVacuna;
+    covid19: EstadoVacuna;
+    sarampion_rubeola?: EstadoVacuna;
   };
   sintomas_actuales?: Record<string, "No" | "Sí">;
   consentimiento_veracidad?: boolean;
@@ -183,6 +204,9 @@ export interface ParaclinicoItem {
   realizado: boolean;
   resultado: "Normal" | "Anormal" | "No realizado";
   hallazgos: string;
+  consentimiento?: "Sí" | "Negativa" | "No aplica";
+  fecha?: string;
+  consecuencias_negativa?: string;
 }
 
 export interface OptometriaDetalle {
@@ -317,6 +341,8 @@ export interface AtencionHCO {
   afp: string | null;
   estado: EstadoAtencion;
   datos_autorreporte: Partial<DatosAutorreporte>;
+  datos_autorreporte_original?: Partial<DatosAutorreporte> | null;
+  autorreporte_enviado_at?: string | null;
   datos_clinicos: Partial<DatosClinicos>;
   firmada_at?: string | null;
   created_at?: string;
@@ -326,4 +352,62 @@ export interface AtencionHCO {
   empresa_mision?: Empresa | null;
   medico?: Profesional | null;
   ips_sede?: IpsSede | null;
+}
+
+export interface SeguimientoHCO {
+  id: string;
+  atencion_id: string;
+  paciente_id: string;
+  empresa_id: string;
+  tipo: "Restriccion" | "Remision" | "Seguimiento medico" | "SVE";
+  descripcion: string;
+  responsable: string;
+  fecha_emision: string;
+  fecha_objetivo?: string | null;
+  estado: "Pendiente" | "En curso" | "Cerrado";
+  evidencia_cierre?: string | null;
+  cerrado_at?: string | null;
+  created_at?: string;
+  paciente?: Pick<Paciente, "nombres" | "apellidos" | "tipo_doc" | "documento">;
+  empresa?: Pick<Empresa, "razon_social">;
+  atencion?: Pick<AtencionHCO, "codigo" | "cargo" | "fecha">;
+}
+
+export interface PerfilCargo {
+  id: string;
+  empresa_id: string;
+  cargo: string;
+  area?: string | null;
+  version: string;
+  fecha_vigencia: string;
+  jornada?: string | null;
+  horas_dia?: string | null;
+  funciones_tareas?: string | null;
+  riesgos_gtc45: string[];
+  riesgos_detalle: Record<string, DetalleRiesgoCargo>;
+  epp_requeridos: string[];
+  enfasis_sugeridos: string[];
+  organos_blanco?: string | null;
+  empresa?: Pick<Empresa, "razon_social" | "nit">;
+}
+
+export interface SoporteAtencion {
+  id: string;
+  atencion_id: string;
+  tipo_soporte: string;
+  nombre_archivo: string;
+  storage_path: string;
+  mime_type?: string | null;
+  tamano_bytes?: number | null;
+  created_at: string;
+}
+
+export interface AuditoriaEvento {
+  id: string;
+  atencion_id?: string | null;
+  usuario_id?: string | null;
+  usuario_email?: string | null;
+  accion: string;
+  detalle: Record<string, unknown>;
+  created_at: string;
 }

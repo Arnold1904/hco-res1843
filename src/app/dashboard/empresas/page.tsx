@@ -3,8 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { getErrorMessage } from "@/lib/utils";
-import { CLASES_RIESGO_ARL } from "@/lib/hco-mvp-config";
-import type { ClaseRiesgoARL, Empresa } from "@/types/hco";
+import {
+  CLASES_RIESGO_ARL,
+  ENFASIS_OCUPACIONALES,
+  EPP_COMUNES,
+  JORNADAS_LABORALES,
+  RIESGOS_GTC45,
+} from "@/lib/hco-mvp-config";
+import type { ClaseRiesgoARL, Empresa, PerfilCargo } from "@/types/hco";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -13,14 +19,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input, Label, Select } from "@/components/ui/input";
+import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
+  Briefcase,
   Building2,
   Edit3,
   Loader2,
   Plus,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -43,6 +51,23 @@ export default function EmpresasPage() {
   const [emailContacto, setEmailContacto] = useState("");
   const [esTemporal, setEsTemporal] = useState(false);
 
+  // Perfiles de cargo versionados (Hoja PERFIL_CARGO)
+  const [perfiles, setPerfiles] = useState<PerfilCargo[]>([]);
+  const [perfilesTableMissing, setPerfilesTableMissing] = useState(false);
+  const [showPerfilModal, setShowPerfilModal] = useState(false);
+  const [savingPerfil, setSavingPerfil] = useState(false);
+  const [pEmpresaId, setPEmpresaId] = useState("");
+  const [pCargo, setPCargo] = useState("");
+  const [pArea, setPArea] = useState("");
+  const [pVersion, setPVersion] = useState("1.0");
+  const [pJornada, setPJornada] = useState("Diurna");
+  const [pHoras, setPHoras] = useState("8");
+  const [pTareas, setPTareas] = useState("");
+  const [pOrganos, setPOrganos] = useState("");
+  const [pRiesgos, setPRiesgos] = useState<string[]>([]);
+  const [pEpp, setPEpp] = useState<string[]>([]);
+  const [pEnfasis, setPEnfasis] = useState<string[]>([]);
+
   const loadEmpresas = async () => {
     setLoading(true);
     try {
@@ -53,10 +78,83 @@ export default function EmpresasPage() {
         .order("razon_social", { ascending: true });
       if (error) throw error;
       setEmpresas((data as Empresa[]) ?? []);
+
+      const { data: perfData, error: perfErr } = await supabase
+        .from("perfiles_cargo")
+        .select("*, empresa:empresas(razon_social, nit)")
+        .order("cargo", { ascending: true });
+      if (perfErr) {
+        setPerfilesTableMissing(true);
+      } else {
+        setPerfilesTableMissing(false);
+        setPerfiles((perfData as PerfilCargo[]) ?? []);
+      }
     } catch (err) {
       toast.error(getErrorMessage(err, "Error cargando empresas"));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const toggleArr = (arr: string[], item: string, setter: (v: string[]) => void) =>
+    setter(arr.includes(item) ? arr.filter((x) => x !== item) : [...arr, item]);
+
+  const handleSavePerfil = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pEmpresaId || !pCargo.trim()) {
+      toast.error("Selecciona empresa y nombre del cargo.");
+      return;
+    }
+    setSavingPerfil(true);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from("perfiles_cargo")
+        .insert({
+          empresa_id: pEmpresaId,
+          cargo: pCargo.trim(),
+          area: pArea.trim() || null,
+          version: pVersion.trim() || "1.0",
+          jornada: pJornada,
+          horas_dia: pHoras || "8",
+          funciones_tareas: pTareas.trim() || null,
+          riesgos_gtc45: pRiesgos,
+          epp_requeridos: pEpp,
+          enfasis_sugeridos: pEnfasis,
+          organos_blanco: pOrganos.trim() || null,
+        })
+        .select("*, empresa:empresas(razon_social, nit)")
+        .single();
+      if (error) throw error;
+      setPerfiles((prev) => [...prev, data as PerfilCargo]);
+      setShowPerfilModal(false);
+      setPCargo("");
+      setPArea("");
+      setPTareas("");
+      setPOrganos("");
+      setPRiesgos([]);
+      setPEpp([]);
+      setPEnfasis([]);
+      toast.success("Perfil de cargo guardado. Ya se precarga en Admisiones.");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Error guardando perfil de cargo"));
+    } finally {
+      setSavingPerfil(false);
+    }
+  };
+
+  const handleDeletePerfil = async (id: string) => {
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("perfiles_cargo")
+        .delete()
+        .eq("id", id);
+      if (error) throw error;
+      setPerfiles((prev) => prev.filter((p) => p.id !== id));
+      toast.success("Perfil eliminado.");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Error eliminando perfil"));
     }
   };
 
@@ -301,6 +399,264 @@ export default function EmpresasPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Sección Perfiles de Cargo Versionados por Empresa (Hoja PERFIL_CARGO) */}
+      <Card>
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2">
+              <Briefcase className="h-4 w-4 text-primary" />
+              Perfiles de Cargo Versionados por Empresa ({perfiles.length})
+            </CardTitle>
+            <CardDescription>
+              Define plantillas con tareas, riesgos GTC 45, EPP y énfasis para
+              precargar automáticamente al crear admisiones.
+            </CardDescription>
+          </div>
+          {!perfilesTableMissing && empresas.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                if (!pEmpresaId && empresas[0]) setPEmpresaId(empresas[0].id);
+                setShowPerfilModal(true);
+              }}
+            >
+              <Plus className="h-4 w-4" />
+              Nuevo perfil de cargo
+            </Button>
+          )}
+        </CardHeader>
+        <CardContent>
+          {perfilesTableMissing ? (
+            <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3">
+              Ejecuta{" "}
+              <code className="font-mono font-semibold">
+                supabase/migrations/002_res1843_gobernanza.sql
+              </code>{" "}
+              en Supabase para habilitar plantillas de{" "}
+              <code className="font-mono">perfiles_cargo</code>.
+            </p>
+          ) : perfiles.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center py-6">
+              Aún no hay perfiles de cargo creados.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {perfiles.map((p) => (
+                <div
+                  key={p.id}
+                  className="rounded-lg border border-border p-3 flex items-start justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-sm">{p.cargo}</span>
+                      <Badge variant="outline">v{p.version}</Badge>
+                    </div>
+                    <p className="text-muted-foreground">
+                      {p.empresa?.razon_social} {p.area ? `· ${p.area}` : ""} ·{" "}
+                      {p.jornada} ({p.horas_dia}h/d)
+                    </p>
+                    <p className="text-muted-foreground">
+                      Riesgos: {p.riesgos_gtc45?.length ?? 0} · EPP:{" "}
+                      {p.epp_requeridos?.length ?? 0} · Énfasis:{" "}
+                      {p.enfasis_sugeridos?.join(", ") || "General"}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleDeletePerfil(p.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {showPerfilModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
+          <Card className="w-full max-w-2xl shadow-xl my-8">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle>Nuevo Perfil de Cargo Versionado</CardTitle>
+                <CardDescription>
+                  Matriz de riesgos GTC 45, EPP y énfasis reutilizable en
+                  admisiones.
+                </CardDescription>
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setShowPerfilModal(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleSavePerfil} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="sm:col-span-2 space-y-1">
+                    <Label>Empresa</Label>
+                    <Select
+                      required
+                      value={pEmpresaId}
+                      onChange={(e) => setPEmpresaId(e.target.value)}
+                    >
+                      <option value="">Seleccionar empresa...</option>
+                      {empresas.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.razon_social}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Versión</Label>
+                    <Input
+                      value={pVersion}
+                      onChange={(e) => setPVersion(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Cargo</Label>
+                    <Input
+                      required
+                      placeholder="Auxiliar de bodega"
+                      value={pCargo}
+                      onChange={(e) => setPCargo(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Área</Label>
+                    <Input
+                      placeholder="Logística"
+                      value={pArea}
+                      onChange={(e) => setPArea(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Jornada / Horas</Label>
+                    <div className="grid grid-cols-2 gap-1">
+                      <Select
+                        value={pJornada}
+                        onChange={(e) => setPJornada(e.target.value)}
+                      >
+                        {JORNADAS_LABORALES.map((j) => (
+                          <option key={j} value={j}>
+                            {j}
+                          </option>
+                        ))}
+                      </Select>
+                      <Input
+                        type="number"
+                        value={pHoras}
+                        onChange={(e) => setPHoras(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="sm:col-span-3 space-y-1">
+                    <Label>Funciones / tareas críticas</Label>
+                    <Textarea
+                      rows={2}
+                      value={pTareas}
+                      onChange={(e) => setPTareas(e.target.value)}
+                    />
+                  </div>
+                  <div className="sm:col-span-3 space-y-1">
+                    <Label>Órganos blanco (opcional)</Label>
+                    <Input
+                      placeholder="Columna lumbar, sistema auditivo, visual..."
+                      value={pOrganos}
+                      onChange={(e) => setPOrganos(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label>Riesgos GTC 45 del cargo</Label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 max-h-32 overflow-y-auto border border-border rounded p-2">
+                    {RIESGOS_GTC45.map((r) => (
+                      <label
+                        key={r}
+                        className="flex items-center gap-1.5 text-xs cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          className="accent-primary"
+                          checked={pRiesgos.includes(r)}
+                          onChange={() => toggleArr(pRiesgos, r, setPRiesgos)}
+                        />
+                        <span>{r}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label>EPP requeridos</Label>
+                  <div className="flex flex-wrap gap-1">
+                    {EPP_COMUNES.map((epp) => (
+                      <button
+                        key={epp}
+                        type="button"
+                        onClick={() => toggleArr(pEpp, epp, setPEpp)}
+                        className={`text-[11px] px-2 py-0.5 rounded-full border cursor-pointer ${
+                          pEpp.includes(epp)
+                            ? "bg-primary text-primary-foreground border-primary"
+                            : "bg-white border-border"
+                        }`}
+                      >
+                        {epp}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label>Énfasis sugeridos</Label>
+                  <div className="flex flex-wrap gap-1">
+                    {ENFASIS_OCUPACIONALES.map((enf) => (
+                      <button
+                        key={enf}
+                        type="button"
+                        onClick={() => toggleArr(pEnfasis, enf, setPEnfasis)}
+                        className={`text-[11px] px-2 py-0.5 rounded-full border cursor-pointer ${
+                          pEnfasis.includes(enf)
+                            ? "bg-primary text-primary-foreground border-primary"
+                            : "bg-white border-border"
+                        }`}
+                      >
+                        {enf}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowPerfilModal(false)}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button type="submit" disabled={savingPerfil}>
+                    {savingPerfil && (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    )}
+                    Guardar perfil
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

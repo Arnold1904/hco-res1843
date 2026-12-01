@@ -8,11 +8,17 @@ import {
   EPP_COMUNES,
   ESTRATOS,
   ETNIAS,
+  EXPOSICIONES_PREVIAS_EXCEL,
   RIESGOS_GTC45,
   SINTOMAS_AUTORREPORTE,
 } from "@/lib/hco-mvp-config";
 import { calcularPaquetesAno } from "@/lib/hco-alertas";
-import type { DatosAutorreporte, Sexo } from "@/types/hco";
+import type {
+  DatosAutorreporte,
+  EstadoVacuna,
+  FrecuenciaAlcohol,
+  Sexo,
+} from "@/types/hco";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -362,7 +368,7 @@ export default function PortalMovilQRPage({
                 }
               />
             </div>
-            <div className="space-y-1 sm:col-span-2">
+            <div className="space-y-1">
               <Label>Dirección de residencia</Label>
               <Input
                 placeholder="Dirección actual"
@@ -373,6 +379,22 @@ export default function PortalMovilQRPage({
                     datos_personales_reportados: {
                       ...form.datos_personales_reportados!,
                       direccion: e.target.value,
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Ciudad / municipio residencia</Label>
+              <Input
+                placeholder="Bogotá D.C."
+                value={form.datos_personales_reportados?.ciudad_residencia ?? ""}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    datos_personales_reportados: {
+                      ...form.datos_personales_reportados!,
+                      ciudad_residencia: e.target.value,
                     },
                   })
                 }
@@ -473,6 +495,16 @@ export default function PortalMovilQRPage({
                       parentesco_emergencia: e.target.value,
                     },
                   })
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Fecha de ingreso al cargo (opcional)</Label>
+              <Input
+                type="date"
+                value={form.fecha_ingreso_cargo ?? ""}
+                onChange={(e) =>
+                  setForm({ ...form, fecha_ingreso_cargo: e.target.value })
                 }
               />
             </div>
@@ -687,6 +719,73 @@ export default function PortalMovilQRPage({
               </Button>
             </div>
           )}
+        </CollapsibleSection>
+
+        {/* 2B. Exposición a Riesgos en Trabajos Anteriores o Actual (16 riesgos con años) */}
+        <CollapsibleSection
+          title="Exposición acumulada a riesgos (trabajos anteriores o actual)"
+          subtitle="Todos en No — marca Sí e indica los años aproximados solo donde hayas estado expuesto"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {EXPOSICIONES_PREVIAS_EXCEL.map((exp) => {
+              const cur = form.exposiciones_riesgos_anios?.[exp.key] ?? {
+                expuesto: "No" as const,
+                anios: "",
+              };
+              return (
+                <div
+                  key={exp.key}
+                  className="rounded-md border border-border p-2 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs leading-tight">{exp.label}</span>
+                    <Select
+                      className="w-20 h-8 text-xs shrink-0"
+                      value={cur.expuesto}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          exposiciones_riesgos_anios: {
+                            ...(form.exposiciones_riesgos_anios ?? {}),
+                            [exp.key]: {
+                              expuesto: e.target.value as "No" | "Sí",
+                              anios:
+                                e.target.value === "Sí" ? cur.anios || "1" : "",
+                            },
+                          },
+                        })
+                      }
+                    >
+                      <option value="No">No</option>
+                      <option value="Sí">Sí</option>
+                    </Select>
+                  </div>
+                  {cur.expuesto === "Sí" && (
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.5"
+                      className="h-8 text-xs"
+                      placeholder="Años de exposición (ej. 3)"
+                      value={cur.anios}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          exposiciones_riesgos_anios: {
+                            ...(form.exposiciones_riesgos_anios ?? {}),
+                            [exp.key]: {
+                              expuesto: "Sí",
+                              anios: e.target.value,
+                            },
+                          },
+                        })
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </CollapsibleSection>
 
         {/* 3. Accidentes, Enfermedad Laboral e Incapacidades */}
@@ -1169,17 +1268,15 @@ export default function PortalMovilQRPage({
                     ...form,
                     habitos: {
                       ...form.habitos,
-                      alcohol: e.target.value as
-                        | "No"
-                        | "Ocasional"
-                        | "Frecuente",
+                      alcohol: e.target.value as FrecuenciaAlcohol,
                     },
                   })
                 }
               >
-                <option value="No">No consume</option>
-                <option value="Ocasional">Ocasional (social)</option>
-                <option value="Frecuente">Semanal / Frecuente</option>
+                <option value="No consume">No consume</option>
+                <option value="Ocasional (social)">Ocasional (social)</option>
+                <option value="Semanal">Semanal</option>
+                <option value="Diario">Diario</option>
               </Select>
             </div>
 
@@ -1352,13 +1449,13 @@ export default function PortalMovilQRPage({
                       ...form,
                       vacunas: {
                         ...form.vacunas,
-                        [key]: e.target.value as "Sí" | "No" | "No sabe",
+                        [key]: e.target.value as EstadoVacuna,
                       },
                     })
                   }
                 >
-                  <option value="Sí">Sí / Completo</option>
-                  <option value="No">No / Incompleto</option>
+                  <option value="Completo">Completo</option>
+                  <option value="Incompleto">Incompleto</option>
                   <option value="No sabe">No sabe</option>
                 </Select>
               </div>
