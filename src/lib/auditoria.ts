@@ -9,6 +9,8 @@ export type AccionAuditoria =
   | "descarga_pdf_certificado"
   | "descarga_pdf_hco"
   | "descarga_pdf_remision"
+  | "descarga_pdf_orden_medica"
+  | "nota_evolucion_agregada"
   | "carga_soporte"
   | "cierre_seguimiento";
 

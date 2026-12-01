@@ -3,16 +3,19 @@
 import { use, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
+  ANTECEDENTES_FAMILIARES_CATALOGO,
   DEFAULT_AUTORREPORTE,
   DOMINANCIAS,
   EPP_COMUNES,
   ESTRATOS,
   ETNIAS,
   EXPOSICIONES_PREVIAS_EXCEL,
+  METODOS_PLANIFICACION,
   RIESGOS_GTC45,
   SINTOMAS_AUTORREPORTE,
 } from "@/lib/hco-mvp-config";
 import { calcularPaquetesAno } from "@/lib/hco-alertas";
+import { validarDesgloseGineco } from "@/lib/hco-lab-ranges";
 import type {
   DatosAutorreporte,
   EstadoVacuna,
@@ -78,14 +81,16 @@ const ANTECEDENTES_KEYS: Array<{
   key: keyof DatosAutorreporte["antecedentes_personales"];
   label: string;
 }> = [
-  { key: "patologicos", label: "Patológicos (HTA, diabetes, asma, tiroides, epilepsia, etc.)" },
-  { key: "quirurgicos", label: "Quirúrgicos (cirugías previas y año)" },
+  { key: "patologicos", label: "Patológicos (HTA, diabetes, asma, tiroides, etc.)" },
+  { key: "quirurgicos", label: "Quirúrgicos (cirugías previas)" },
   { key: "traumaticos", label: "Traumáticos (fracturas, luxaciones, golpes)" },
   { key: "farmacologicos", label: "Farmacológicos (medicamentos actuales)" },
   { key: "alergicos", label: "Alérgicos (medicamentos, alimentos, otros)" },
   { key: "hospitalizaciones", label: "Hospitalizaciones previas" },
-  { key: "salud_mental", label: "Salud mental (psicología / psiquiatría)" },
+  { key: "salud_mental", label: "Psiquiátricos / Salud mental" },
+  { key: "fobias", label: "Fobias (alturas, espacios cerrados, etc.)" },
   { key: "transfusiones", label: "Transfusiones sanguíneas" },
+  { key: "otros", label: "Otros antecedentes personales" },
 ];
 
 function CollapsibleSection({
@@ -215,6 +220,14 @@ export default function PortalMovilQRPage({
     if (!form.firma_trabajador) {
       toast.error("Por favor dibuja tu firma en el recuadro antes de enviar.");
       return;
+    }
+
+    if (atencion?.paciente.sexo === "F") {
+      const ginecoErr = validarDesgloseGineco(form.gineco_obstetricos);
+      if (ginecoErr) {
+        toast.error(ginecoErr);
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -814,19 +827,49 @@ export default function PortalMovilQRPage({
               </Select>
             </div>
             {form.accidentes_trabajo.tiene === "Sí" && (
-              <Textarea
-                placeholder="Fecha, empresa, lesión, días de incapacidad y secuelas..."
-                value={form.accidentes_trabajo.detalle}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    accidentes_trabajo: {
-                      ...form.accidentes_trabajo,
-                      detalle: e.target.value,
-                    },
-                  })
-                }
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-amber-50/50 border border-amber-200 p-2.5">
+                <Input
+                  placeholder="Tipo de accidente (caída, golpe, corte...)"
+                  value={form.accidentes_trabajo.tipo_accidente ?? ""}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      accidentes_trabajo: {
+                        ...form.accidentes_trabajo,
+                        tipo_accidente: e.target.value,
+                      },
+                    })
+                  }
+                />
+                <Input
+                  type="date"
+                  value={form.accidentes_trabajo.fecha_diagnostico ?? ""}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      accidentes_trabajo: {
+                        ...form.accidentes_trabajo,
+                        fecha_diagnostico: e.target.value,
+                      },
+                    })
+                  }
+                />
+                <Textarea
+                  className="sm:col-span-2"
+                  rows={2}
+                  placeholder="Empresa, lesión, días de incapacidad y secuelas..."
+                  value={form.accidentes_trabajo.detalle}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      accidentes_trabajo: {
+                        ...form.accidentes_trabajo,
+                        detalle: e.target.value,
+                      },
+                    })
+                  }
+                />
+              </div>
             )}
 
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
@@ -912,7 +955,10 @@ export default function PortalMovilQRPage({
         >
           <div className="space-y-3">
             {ANTECEDENTES_KEYS.map(({ key, label }) => {
-              const item = form.antecedentes_personales[key];
+              const item = form.antecedentes_personales[key] ?? {
+                tiene: "No" as const,
+                detalle: "",
+              };
               return (
                 <div
                   key={key}
@@ -938,66 +984,139 @@ export default function PortalMovilQRPage({
                         })
                       }
                     >
-                      <option value="No">No</option>
+                      <option value="No">Niega</option>
                       <option value="Sí">Sí</option>
                     </Select>
                   </div>
                   {item.tiene === "Sí" && (
-                    <Input
-                      placeholder="Especifique cuál(es), año o tratamiento..."
-                      value={item.detalle}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          antecedentes_personales: {
-                            ...form.antecedentes_personales,
-                            [key]: { ...item, detalle: e.target.value },
-                          },
-                        })
-                      }
-                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded bg-amber-50/40 border border-amber-200 p-2">
+                      <Input
+                        type="date"
+                        className="h-8 text-xs"
+                        title="Fecha aproximada de diagnóstico"
+                        value={item.fecha_diagnostico ?? ""}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            antecedentes_personales: {
+                              ...form.antecedentes_personales,
+                              [key]: {
+                                ...item,
+                                fecha_diagnostico: e.target.value,
+                              },
+                            },
+                          })
+                        }
+                      />
+                      <Select
+                        className="h-8 text-xs"
+                        value={item.secuelas ?? "No"}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            antecedentes_personales: {
+                              ...form.antecedentes_personales,
+                              [key]: {
+                                ...item,
+                                secuelas: e.target.value as "No" | "Sí",
+                              },
+                            },
+                          })
+                        }
+                      >
+                        <option value="No">¿Secuelas? No</option>
+                        <option value="Sí">¿Secuelas? Sí</option>
+                      </Select>
+                      <Input
+                        className="h-8 text-xs sm:col-span-2"
+                        placeholder="Diagnóstico, tratamiento y observaciones de secuelas..."
+                        value={item.detalle}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            antecedentes_personales: {
+                              ...form.antecedentes_personales,
+                              [key]: { ...item, detalle: e.target.value },
+                            },
+                          })
+                        }
+                      />
+                    </div>
                   )}
                 </div>
               );
             })}
 
-            <div className="space-y-2 pt-2">
-              <div className="flex items-center justify-between gap-3">
-                <Label className="text-xs sm:text-sm">
-                  Antecedentes familiares (HTA, diabetes, cáncer, cardiopatías)
-                </Label>
-                <Select
-                  className="w-24 shrink-0"
-                  value={form.antecedentes_familiares.tiene}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      antecedentes_familiares: {
-                        ...form.antecedentes_familiares,
-                        tiene: e.target.value as "No" | "Sí",
-                      },
-                    })
-                  }
-                >
-                  <option value="No">No</option>
-                  <option value="Sí">Sí</option>
-                </Select>
+            {/* 9 Antecedentes Familiares estructurados */}
+            <div className="space-y-2 pt-3 border-t border-border">
+              <Label className="text-xs sm:text-sm font-semibold">
+                Antecedentes familiares (todos en &quot;Niega&quot; por defecto)
+              </Label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {ANTECEDENTES_FAMILIARES_CATALOGO.map((fam) => {
+                  const cur = form.antecedentes_familiares_detalle?.[fam.key] ?? {
+                    tiene: "No" as const,
+                    detalle: "",
+                  };
+                  return (
+                    <div
+                      key={fam.key}
+                      className={`rounded-md border p-2 space-y-1.5 ${
+                        cur.tiene === "Sí"
+                          ? "border-amber-400 bg-amber-50/40"
+                          : "border-border"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs">{fam.label}</span>
+                        <Select
+                          className="w-20 h-7 text-xs"
+                          value={cur.tiene}
+                          onChange={(e) => {
+                            const nextMap = {
+                              ...(form.antecedentes_familiares_detalle ?? {}),
+                              [fam.key]: {
+                                ...cur,
+                                tiene: e.target.value as "No" | "Sí",
+                              },
+                            };
+                            const anyPos = Object.values(nextMap).some(
+                              (v) => v.tiene === "Sí"
+                            );
+                            setForm({
+                              ...form,
+                              antecedentes_familiares_detalle: nextMap,
+                              antecedentes_familiares: {
+                                ...form.antecedentes_familiares,
+                                tiene: anyPos ? "Sí" : "No",
+                              },
+                            });
+                          }}
+                        >
+                          <option value="No">Niega</option>
+                          <option value="Sí">Sí</option>
+                        </Select>
+                      </div>
+                      {cur.tiene === "Sí" && (
+                        <Input
+                          className="h-7 text-xs bg-white"
+                          placeholder="Parentesco (madre, padre...)"
+                          value={cur.detalle}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              antecedentes_familiares_detalle: {
+                                ...(form.antecedentes_familiares_detalle ?? {}),
+                                [fam.key]: { ...cur, detalle: e.target.value },
+                              },
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-              {form.antecedentes_familiares.tiene === "Sí" && (
-                <Input
-                  placeholder="Ej. Madre con HTA, padre con diabetes..."
-                  value={form.antecedentes_familiares.detalle}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      antecedentes_familiares: {
-                        ...form.antecedentes_familiares,
-                        detalle: e.target.value,
-                      },
-                    })
-                  }
-                />
-              )}
             </div>
           </div>
         </CollapsibleSection>
@@ -1069,33 +1188,71 @@ export default function PortalMovilQRPage({
                 />
               </div>
 
+              {/* Regla: Si Embarazos (G) = 0, bloquear y poner en 0 P, C, A, Legrados y Ectópicos */}
+              <div className="space-y-1">
+                <Label>Embarazos / Gest. (G)</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={form.gineco_obstetricos.gestaciones}
+                  onChange={(e) => {
+                    const gVal = e.target.value;
+                    const isZero = (parseInt(gVal || "0", 10) || 0) === 0;
+                    setForm({
+                      ...form,
+                      gineco_obstetricos: {
+                        ...form.gineco_obstetricos!,
+                        gestaciones: gVal,
+                        ...(isZero
+                          ? {
+                              partos: "0",
+                              cesareas: "0",
+                              abortos: "0",
+                              legrados: "0",
+                              ectopicos: "0",
+                              vivos: "0",
+                            }
+                          : {}),
+                      },
+                    });
+                  }}
+                />
+              </div>
+
               {(
                 [
-                  ["gestaciones", "Gestaciones (G)"],
                   ["partos", "Partos (P)"],
-                  ["abortos", "Abortos (A)"],
                   ["cesareas", "Cesáreas (C)"],
-                  ["vivos", "Vivos (V)"],
+                  ["abortos", "Abortos (A)"],
+                  ["legrados", "Legrados"],
+                  ["ectopicos", "Ectópicos"],
+                  ["vivos", "Hijos vivos (V)"],
                 ] as const
-              ).map(([field, label]) => (
-                <div key={field} className="space-y-1">
-                  <Label>{label}</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={form.gineco_obstetricos![field]}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        gineco_obstetricos: {
-                          ...form.gineco_obstetricos!,
-                          [field]: e.target.value,
-                        },
-                      })
-                    }
-                  />
-                </div>
-              ))}
+              ).map(([field, label]) => {
+                const blocked =
+                  (parseInt(form.gineco_obstetricos!.gestaciones || "0", 10) ||
+                    0) === 0;
+                return (
+                  <div key={field} className="space-y-1">
+                    <Label>{label}</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      disabled={blocked}
+                      value={form.gineco_obstetricos![field] ?? "0"}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          gineco_obstetricos: {
+                            ...form.gineco_obstetricos!,
+                            [field]: e.target.value,
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                );
+              })}
 
               <div className="space-y-1">
                 <Label>¿Planifica?</Label>
@@ -1116,61 +1273,96 @@ export default function PortalMovilQRPage({
                 </Select>
               </div>
 
-              <div className="space-y-1 col-span-2">
-                <Label>Método de planificación</Label>
-                <Input
-                  placeholder="Implante, oral, DIU, preservativo, ninguno..."
-                  value={form.gineco_obstetricos.metodo_planificacion}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      gineco_obstetricos: {
-                        ...form.gineco_obstetricos!,
-                        metodo_planificacion: e.target.value,
-                      },
-                    })
-                  }
-                />
-              </div>
+              {form.gineco_obstetricos.planifica === "Sí" && (
+                <div className="space-y-1 col-span-2">
+                  <Label>Método de planificación</Label>
+                  <Select
+                    value={
+                      form.gineco_obstetricos.metodo_planificacion || "Barrera"
+                    }
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        gineco_obstetricos: {
+                          ...form.gineco_obstetricos!,
+                          metodo_planificacion: e.target.value,
+                        },
+                      })
+                    }
+                  >
+                    {METODOS_PLANIFICACION.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
 
               <div className="space-y-1">
-                <Label>Última citología</Label>
-                <Input
-                  type="date"
-                  value={form.gineco_obstetricos.ultima_citologia}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      gineco_obstetricos: {
-                        ...form.gineco_obstetricos!,
-                        ultima_citologia: e.target.value,
-                      },
-                    })
-                  }
-                />
-              </div>
-              <div className="space-y-1 col-span-2">
-                <Label>Resultado citología</Label>
+                <Label>¿Última citología?</Label>
                 <Select
-                  value={form.gineco_obstetricos.resultado_citologia || "Normal"}
+                  value={form.gineco_obstetricos.citologia_realizada ?? "No"}
                   onChange={(e) =>
                     setForm({
                       ...form,
                       gineco_obstetricos: {
                         ...form.gineco_obstetricos!,
-                        resultado_citologia: e.target.value,
+                        citologia_realizada: e.target.value as "No" | "Sí",
+                        resultado_citologia:
+                          e.target.value === "Sí"
+                            ? form.gineco_obstetricos!.resultado_citologia ||
+                              "Normal"
+                            : "",
                       },
                     })
                   }
                 >
-                  <option value="Normal">Normal</option>
-                  <option value="Anormal">Anormal</option>
-                  <option value="No sabe">No sabe</option>
-                  <option value="Nunca se ha realizado">
-                    Nunca se ha realizado
-                  </option>
+                  <option value="No">No</option>
+                  <option value="Sí">Sí</option>
                 </Select>
               </div>
+              {form.gineco_obstetricos.citologia_realizada === "Sí" && (
+                <>
+                  <div className="space-y-1">
+                    <Label>Fecha citología</Label>
+                    <Input
+                      type="date"
+                      value={form.gineco_obstetricos.ultima_citologia}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          gineco_obstetricos: {
+                            ...form.gineco_obstetricos!,
+                            ultima_citologia: e.target.value,
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Resultado citología</Label>
+                    <Select
+                      value={
+                        form.gineco_obstetricos.resultado_citologia || "Normal"
+                      }
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          gineco_obstetricos: {
+                            ...form.gineco_obstetricos!,
+                            resultado_citologia: e.target.value,
+                          },
+                        })
+                      }
+                    >
+                      <option value="Normal">Normal</option>
+                      <option value="Anormal">Anormal</option>
+                      <option value="No sabe">No sabe</option>
+                    </Select>
+                  </div>
+                </>
+              )}
 
               <div className="space-y-1">
                 <Label>¿Mamografía?</Label>
@@ -1393,6 +1585,108 @@ export default function PortalMovilQRPage({
             )}
 
             <div className="space-y-1">
+              <Label>Vaper / Cigarrillo electrónico</Label>
+              <Select
+                value={form.habitos.vaper ?? "No"}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    habitos: {
+                      ...form.habitos,
+                      vaper: e.target.value as "No" | "Sí",
+                    },
+                  })
+                }
+              >
+                <option value="No">No</option>
+                <option value="Sí">Sí</option>
+              </Select>
+            </div>
+
+            {form.habitos.vaper === "Sí" && (
+              <div className="space-y-1">
+                <Label>Observación Vaper</Label>
+                <Input
+                  placeholder="Frecuencia / tiempo..."
+                  value={form.habitos.vaper_detalle ?? ""}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      habitos: { ...form.habitos, vaper_detalle: e.target.value },
+                    })
+                  }
+                />
+              </div>
+            )}
+
+            <div className="sm:col-span-2 space-y-2 border-t border-border pt-2">
+              <Label className="text-xs font-semibold">
+                Actividad física (Manual, deportes, choque y oficios — todo en
+                &quot;Niega&quot;)
+              </Label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(
+                  [
+                    ["manual", "Actividad física manual"],
+                    ["deportes", "Deportes"],
+                    ["deportes_choque", "Deportes de choque / impacto"],
+                    ["oficios_domesticos", "Oficios domésticos"],
+                  ] as const
+                ).map(([akey, alabel]) => {
+                  const cur = form.actividad_fisica_detalle?.[akey] ?? {
+                    tiene: "No" as const,
+                    detalle: "",
+                  };
+                  return (
+                    <div
+                      key={akey}
+                      className="rounded border border-border p-2 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs">{alabel}</span>
+                        <Select
+                          className="w-20 h-7 text-xs"
+                          value={cur.tiene}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              actividad_fisica_detalle: {
+                                ...form.actividad_fisica_detalle!,
+                                [akey]: {
+                                  ...cur,
+                                  tiene: e.target.value as "No" | "Sí",
+                                },
+                              },
+                            })
+                          }
+                        >
+                          <option value="No">Niega</option>
+                          <option value="Sí">Sí</option>
+                        </Select>
+                      </div>
+                      {cur.tiene === "Sí" && (
+                        <Input
+                          className="h-7 text-xs"
+                          placeholder="Frecuencia / observación..."
+                          value={cur.detalle}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              actividad_fisica_detalle: {
+                                ...form.actividad_fisica_detalle!,
+                                [akey]: { ...cur, detalle: e.target.value },
+                              },
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1">
               <Label>Horas promedio de sueño</Label>
               <Input
                 type="number"
@@ -1427,29 +1721,22 @@ export default function PortalMovilQRPage({
         {/* 7. Vacunación */}
         <CollapsibleSection
           title={`${esMujer ? "7" : "6"}. Esquema de vacunación`}
-          subtitle="Tétanos, Hepatitis B, Fiebre amarilla, Influenza, COVID-19 y Sarampión-Rubéola"
+          subtitle="Tétanos (3 dosis), Fiebre amarilla (dosis única + fecha), Hepatitis B/C y otras"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {(
-              [
-                ["tetanos", "Tétanos"],
-                ["hepatitis_b", "Hepatitis B"],
-                ["fiebre_amarilla", "Fiebre amarilla"],
-                ["influenza", "Influenza"],
-                ["covid19", "COVID-19"],
-                ["sarampion_rubeola", "Sarampión - Rubéola"],
-              ] as const
-            ).map(([key, label]) => (
-              <div key={key} className="space-y-1">
-                <Label>{label}</Label>
+          <div className="space-y-3">
+            {/* Tétanos 3 dosis */}
+            <div className="rounded-lg border border-border p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="font-semibold">Tétanos (3 dosis)</Label>
                 <Select
-                  value={form.vacunas[key] ?? "No sabe"}
+                  className="w-32 h-8 text-xs"
+                  value={form.vacunas.tetanos}
                   onChange={(e) =>
                     setForm({
                       ...form,
                       vacunas: {
                         ...form.vacunas,
-                        [key]: e.target.value as EstadoVacuna,
+                        tetanos: e.target.value as EstadoVacuna,
                       },
                     })
                   }
@@ -1459,7 +1746,132 @@ export default function PortalMovilQRPage({
                   <option value="No sabe">No sabe</option>
                 </Select>
               </div>
-            ))}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center text-xs">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-primary"
+                    checked={!!form.vacunas.tetanos_dosis1}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        vacunas: {
+                          ...form.vacunas,
+                          tetanos_dosis1: e.target.checked,
+                        },
+                      })
+                    }
+                  />
+                  <span>Dosis 1 aplicada</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-primary"
+                    checked={!!form.vacunas.tetanos_dosis2}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        vacunas: {
+                          ...form.vacunas,
+                          tetanos_dosis2: e.target.checked,
+                        },
+                      })
+                    }
+                  />
+                  <span>Dosis 2 aplicada</span>
+                </label>
+                <div className="space-y-0.5">
+                  <Label className="text-[11px]">Fecha 3ra dosis / refuerzo</Label>
+                  <Input
+                    type="date"
+                    className="h-8 text-xs"
+                    value={form.vacunas.tetanos_fecha_dosis3 ?? ""}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        vacunas: {
+                          ...form.vacunas,
+                          tetanos_fecha_dosis3: e.target.value,
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Fiebre amarilla dosis única + fecha */}
+            <div className="rounded-lg border border-border p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
+              <div className="space-y-1">
+                <Label>Fiebre amarilla (dosis única)</Label>
+                <Select
+                  value={form.vacunas.fiebre_amarilla}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      vacunas: {
+                        ...form.vacunas,
+                        fiebre_amarilla: e.target.value as EstadoVacuna,
+                      },
+                    })
+                  }
+                >
+                  <option value="Completo">Aplicada (Dosis única)</option>
+                  <option value="Incompleto">No aplicada</option>
+                  <option value="No sabe">No sabe</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>Fecha aplicación Fiebre amarilla</Label>
+                <Input
+                  type="date"
+                  value={form.vacunas.fiebre_amarilla_fecha ?? ""}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      vacunas: {
+                        ...form.vacunas,
+                        fiebre_amarilla_fecha: e.target.value,
+                      },
+                    })
+                  }
+                />
+              </div>
+            </div>
+
+            {/* Otras vacunas */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(
+                [
+                  ["hepatitis_b", "Hepatitis B"],
+                  ["hepatitis_c", "Hepatitis C"],
+                  ["influenza", "Influenza"],
+                  ["covid19", "COVID-19"],
+                  ["sarampion_rubeola", "Sarampión - Rubéola"],
+                ] as const
+              ).map(([key, label]) => (
+                <div key={key} className="space-y-1">
+                  <Label>{label}</Label>
+                  <Select
+                    value={form.vacunas[key] ?? "No sabe"}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        vacunas: {
+                          ...form.vacunas,
+                          [key]: e.target.value as EstadoVacuna,
+                        },
+                      })
+                    }
+                  >
+                    <option value="Completo">Completo</option>
+                    <option value="Incompleto">Incompleto</option>
+                    <option value="No sabe">No sabe</option>
+                  </Select>
+                </div>
+              ))}
+            </div>
           </div>
         </CollapsibleSection>
 

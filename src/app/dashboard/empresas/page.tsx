@@ -4,13 +4,19 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { getErrorMessage } from "@/lib/utils";
 import {
+  AREAS_CRITERIOS_EMPRESA,
   CLASES_RIESGO_ARL,
   ENFASIS_OCUPACIONALES,
   EPP_COMUNES,
   JORNADAS_LABORALES,
   RIESGOS_GTC45,
 } from "@/lib/hco-mvp-config";
-import type { ClaseRiesgoARL, Empresa, PerfilCargo } from "@/types/hco";
+import type {
+  ClaseRiesgoARL,
+  CriteriosEspecificosEmpresa,
+  Empresa,
+  PerfilCargo,
+} from "@/types/hco";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -50,6 +56,8 @@ export default function EmpresasPage() {
   const [telefono, setTelefono] = useState("");
   const [emailContacto, setEmailContacto] = useState("");
   const [esTemporal, setEsTemporal] = useState(false);
+  const [criteriosEmpresa, setCriteriosEmpresa] =
+    useState<CriteriosEspecificosEmpresa>({});
 
   // Perfiles de cargo versionados (Hoja PERFIL_CARGO)
   const [perfiles, setPerfiles] = useState<PerfilCargo[]>([]);
@@ -184,6 +192,7 @@ export default function EmpresasPage() {
     setTelefono("");
     setEmailContacto("");
     setEsTemporal(false);
+    setCriteriosEmpresa({});
     setShowModal(true);
   };
 
@@ -198,6 +207,7 @@ export default function EmpresasPage() {
     setTelefono(emp.telefono ?? "");
     setEmailContacto(emp.email_contacto ?? "");
     setEsTemporal(emp.es_temporal);
+    setCriteriosEmpresa(emp.criterios_empresa ?? {});
     setShowModal(true);
   };
 
@@ -219,6 +229,7 @@ export default function EmpresasPage() {
         direccion: direccion.trim() || null,
         telefono: telefono.trim() || null,
         email_contacto: emailContacto.trim() || null,
+        criterios_empresa: criteriosEmpresa,
       };
 
       if (editing) {
@@ -766,6 +777,61 @@ export default function EmpresasPage() {
                   />
                   <span>Es empresa de servicios temporales (EST)</span>
                 </label>
+
+                <div className="space-y-2 border-t border-border pt-2.5">
+                  <Label className="text-xs font-semibold">
+                    Criterios Específicos de Empresa (Profesiograma por área)
+                  </Label>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                    {AREAS_CRITERIOS_EMPRESA.map((area) => {
+                      const cur = (
+                        criteriosEmpresa as Record<
+                          string,
+                          { aplica: boolean; criterio: string } | undefined
+                        >
+                      )[area.key] ?? { aplica: false, criterio: "" };
+                      return (
+                        <div
+                          key={area.key}
+                          className="grid grid-cols-12 gap-1.5 items-center text-xs"
+                        >
+                          <label className="col-span-5 flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              className="accent-primary"
+                              checked={cur.aplica}
+                              onChange={(e) =>
+                                setCriteriosEmpresa({
+                                  ...criteriosEmpresa,
+                                  [area.key]: {
+                                    aplica: e.target.checked,
+                                    criterio: cur.criterio,
+                                  },
+                                })
+                              }
+                            />
+                            <span className="truncate">{area.label}</span>
+                          </label>
+                          <Input
+                            className="col-span-7 h-7 text-xs"
+                            disabled={!cur.aplica}
+                            placeholder="Criterio / exigencia específica..."
+                            value={cur.criterio}
+                            onChange={(e) =>
+                              setCriteriosEmpresa({
+                                ...criteriosEmpresa,
+                                [area.key]: {
+                                  aplica: true,
+                                  criterio: e.target.value,
+                                },
+                              })
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 <div className="flex justify-end gap-2 pt-2">
                   <Button

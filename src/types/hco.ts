@@ -52,6 +52,25 @@ export interface Profesional {
   ips_predeterminada?: IpsSede | null;
 }
 
+export type ModalidadEvaluacion = "Presencial" | "Virtual";
+
+export interface CriteriosEmpresaArea {
+  aplica: boolean;
+  criterio: string;
+}
+
+export interface CriteriosEspecificosEmpresa {
+  laboratorios?: CriteriosEmpresaArea;
+  audiometria?: CriteriosEmpresaArea;
+  optometria?: CriteriosEmpresaArea;
+  electrocardiograma?: CriteriosEmpresaArea;
+  espirometria?: CriteriosEmpresaArea;
+  osteomuscular?: CriteriosEmpresaArea;
+  cardiovascular?: CriteriosEmpresaArea;
+  alturas?: CriteriosEmpresaArea;
+  observaciones_generales?: string;
+}
+
 export interface Empresa {
   id: string;
   nit: string;
@@ -63,6 +82,7 @@ export interface Empresa {
   telefono?: string | null;
   email_contacto?: string | null;
   es_temporal: boolean;
+  criterios_empresa?: CriteriosEspecificosEmpresa | null;
 }
 
 export interface Paciente {
@@ -102,6 +122,11 @@ export interface AntecedenteItem {
   tiene: "No" | "Sí";
   detalle: string;
   verificacion?: EstadoVerificacionMedica;
+  // Campos estructurados (AT/EL y Personales)
+  tipo_accidente?: string;
+  fecha_diagnostico?: string;
+  secuelas?: "No" | "Sí";
+  observacion_secuelas?: string;
 }
 
 export interface DatosPersonalesReportados {
@@ -151,8 +176,11 @@ export interface DatosAutorreporte {
     hospitalizaciones: AntecedenteItem;
     salud_mental: AntecedenteItem;
     transfusiones: AntecedenteItem;
+    fobias?: AntecedenteItem;
+    otros?: AntecedenteItem;
   };
   antecedentes_familiares: AntecedenteItem;
+  antecedentes_familiares_detalle?: Record<string, AntecedenteItem>;
   gineco_obstetricos?: {
     menarquia: string;
     ciclos: string;
@@ -161,22 +189,35 @@ export interface DatosAutorreporte {
     partos: string;
     abortos: string;
     cesareas: string;
+    legrados?: string;
+    ectopicos?: string;
     vivos: string;
     planifica: "No" | "Sí";
     metodo_planificacion: string;
+    citologia_realizada?: "No" | "Sí";
     ultima_citologia: string;
     resultado_citologia: string;
     mamografia?: "No" | "Sí";
     resultado_mamografia?: string;
     gestacion_actual: "No" | "Sí" | "No responde";
   };
+  actividad_fisica_detalle?: {
+    manual: AntecedenteItem;
+    deportes: AntecedenteItem;
+    deportes_choque: AntecedenteItem;
+    oficios_domesticos: AntecedenteItem;
+  };
   habitos: {
     tabaco: "No" | "Sí" | "Exfumador";
     tabaco_detalle: string;
     cigarrillos_dia?: string;
     anios_fumando?: string;
+    vaper?: "No" | "Sí";
+    vaper_detalle?: string;
     alcohol: FrecuenciaAlcohol;
+    alcohol_detalle?: string;
     spa: "No" | "Sí" | "Prefiere no responder";
+    spa_detalle?: string;
     actividad_fisica: "No" | "Sí";
     actividad_frecuencia: string;
     horas_sueno?: string;
@@ -184,8 +225,13 @@ export interface DatosAutorreporte {
   };
   vacunas: {
     tetanos: EstadoVacuna;
+    tetanos_dosis1?: boolean;
+    tetanos_dosis2?: boolean;
+    tetanos_fecha_dosis3?: string;
     fiebre_amarilla: EstadoVacuna;
+    fiebre_amarilla_fecha?: string;
     hepatitis_b: EstadoVacuna;
+    hepatitis_c?: EstadoVacuna;
     influenza: EstadoVacuna;
     covid19: EstadoVacuna;
     sarampion_rubeola?: EstadoVacuna;
@@ -203,6 +249,7 @@ export interface ParaclinicoItem {
   nombre: string;
   realizado: boolean;
   resultado: "Normal" | "Anormal" | "No realizado";
+  valor_numerico?: string;
   hallazgos: string;
   consentimiento?: "Sí" | "Negativa" | "No aplica";
   fecha?: string;
@@ -317,8 +364,19 @@ export interface DatosClinicos {
   remisiones?: string[];
   observaciones_remision?: string;
   sve?: string[];
+  criterios_empresa_cumplimiento?: Record<string, "Cumple" | "No cumple" | "No aplica">;
   analisis_tratamiento: string;
   firma_trabajador?: string;
+}
+
+export interface NotaEvolucionHCO {
+  id: string;
+  atencion_id: string;
+  medico_id?: string | null;
+  medico_nombre?: string | null;
+  tipo: "Nota aclaratoria" | "Evolución" | "Orden médica";
+  contenido: string;
+  created_at: string;
 }
 
 export interface AtencionHCO {
@@ -332,6 +390,7 @@ export interface AtencionHCO {
   empresa_mision_id: string | null;
   fecha: string;
   hora?: string | null;
+  modalidad?: ModalidadEvaluacion;
   departamento?: string | null;
   ciudad: string | null;
   tipo_evaluacion: TipoEvaluacion;

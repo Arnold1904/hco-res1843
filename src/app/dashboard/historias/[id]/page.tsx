@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/client";
 import { getErrorMessage } from "@/lib/utils";
 import { registrarEventoAuditoria } from "@/lib/auditoria";
 import {
+  ANTECEDENTES_FAMILIARES_CATALOGO,
+  AREAS_CRITERIOS_EMPRESA,
   CATALOGO_SVE,
   CONCEPTOS_APTITUD,
   CONCEPTOS_POR_ENFASIS,
@@ -17,6 +19,7 @@ import {
   ESPECIALIDADES_REMISION,
   EXPOSICIONES_PREVIAS_EXCEL,
   JORNADAS_LABORALES,
+  METODOS_PLANIFICACION,
   NIVELES_EXPOSICION_GTC45,
   RECOMENDACIONES_GENERALES_CATALOGO,
   RIESGOS_GTC45,
@@ -33,6 +36,11 @@ import {
   formatearExposicionesPrevias,
   getDefaultClinicalData,
 } from "@/lib/hco-mvp-config";
+import {
+  buscarReglaLaboratorio,
+  evaluarValorLaboratorio,
+  validarDesgloseGineco,
+} from "@/lib/hco-lab-ranges";
 import {
   CATALOGO_CIE10_RES1843,
   buscarCIE10PorCodigo,
@@ -51,6 +59,7 @@ import type {
   DatosAutorreporte,
   DatosClinicos,
   NivelExposicionGTC45,
+  NotaEvolucionHCO,
   RolProfesional,
   Sexo,
   SoporteAtencion,
@@ -71,8 +80,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   Briefcase,
+  Building2,
   CheckCircle2,
   ClipboardCheck,
+  FilePlus2,
   FileSignature,
   FlaskConical,
   HeartPulse,
@@ -88,6 +99,7 @@ import {
   Trash2,
   Upload,
   User,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -169,14 +181,30 @@ function mergeAutorreporte(
         ...base.antecedentes_personales.transfusiones,
         ...(raw.antecedentes_personales?.transfusiones ?? {}),
       },
+      fobias: {
+        ...base.antecedentes_personales.fobias!,
+        ...(raw.antecedentes_personales?.fobias ?? {}),
+      },
+      otros: {
+        ...base.antecedentes_personales.otros!,
+        ...(raw.antecedentes_personales?.otros ?? {}),
+      },
     },
     antecedentes_familiares: {
       ...base.antecedentes_familiares,
       ...(raw.antecedentes_familiares ?? {}),
     },
+    antecedentes_familiares_detalle: {
+      ...(base.antecedentes_familiares_detalle ?? {}),
+      ...(raw.antecedentes_familiares_detalle ?? {}),
+    },
     gineco_obstetricos: {
       ...base.gineco_obstetricos!,
       ...(raw.gineco_obstetricos ?? {}),
+    },
+    actividad_fisica_detalle: {
+      ...base.actividad_fisica_detalle!,
+      ...(raw.actividad_fisica_detalle ?? {}),
     },
     habitos: {
       ...base.habitos,
@@ -278,6 +306,9 @@ function mergeClinicos(
     },
     remisiones: raw.remisiones ?? [],
     sve: raw.sve ?? [],
+    criterios_empresa_cumplimiento: {
+      ...(raw.criterios_empresa_cumplimiento ?? {}),
+    },
     firma_trabajador:
       raw.firma_trabajador || autorreporte?.firma_trabajador || "",
   };
@@ -313,6 +344,9 @@ function countAntecedentesPositivos(auto: DatosAutorreporte): number {
   if (auto.enfermedad_laboral?.tiene === "Sí") n++;
   if (auto.incapacidades_ultimo_anio?.tiene === "Sí") n++;
   if (auto.antecedentes_familiares?.tiene === "Sí") n++;
+  for (const val of Object.values(auto.antecedentes_familiares_detalle ?? {})) {
+    if (val?.tiene === "Sí") n++;
+  }
   for (const item of Object.values(auto.antecedentes_personales ?? {})) {
     if (item?.tiene === "Sí") n++;
   }
@@ -320,6 +354,7 @@ function countAntecedentesPositivos(auto: DatosAutorreporte): number {
     if (val === "Sí") n++;
   }
   if (auto.habitos?.tabaco && auto.habitos.tabaco !== "No") n++;
+  if (auto.habitos?.vaper === "Sí") n++;
   if (auto.habitos?.spa === "Sí") n++;
   return n;
 }
@@ -345,6 +380,12 @@ export default function ConsultaMedicaPage({
     TIPOS_SOPORTE_CLINICO[0]
   );
   const [uploadingSoporte, setUploadingSoporte] = useState(false);
+  const [showCriteriosModal, setShowCriteriosModal] = useState(false);
+  const [notasEvolucion, setNotasEvolucion] = useState<NotaEvolucionHCO[]>([]);
+  const [notaTipo, setNotaTipo] =
+    useState<NotaEvolucionHCO["tipo"]>("Nota aclaratoria");
+  const [notaContenido, setNotaContenido] = useState("");
+  const [savingNota, setSavingNota] = useState(false);
 
   const { register, watch, setValue, reset, getValues } =
     useForm<ConsultaFormValues>({
@@ -437,6 +478,14 @@ export default function ConsultaMedicaPage({
         .eq("atencion_id", typed.id)
         .order("created_at", { ascending: false });
       if (sopData) setSoportes(sopData as SoporteAtencion[]);
+
+      // Cargar notas aclaratorias / evoluciones / órdenes médicas (migración 003)
+      const { data: notasData } = await supabase
+        .from("notas_evolucion_hco")
+        .select("*")
+        .eq("atencion_id", typed.id)
+        .order("created_at", { ascending: false });
+      if (notasData) setNotasEvolucion(notasData as NotaEvolucionHCO[]);
 
       await registrarEventoAuditoria({
         atencionId: typed.id,
@@ -955,6 +1004,97 @@ export default function ConsultaMedicaPage({
     }
   };
 
+  const handleAddNotaEvolucion = async () => {
+    if (!atencion || !notaContenido.trim()) {
+      toast.error("Escribe el contenido de la nota u orden médica.");
+      return;
+    }
+    setSavingNota(true);
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      const { data: inserted, error } = await supabase
+        .from("notas_evolucion_hco")
+        .insert({
+          atencion_id: atencion.id,
+          medico_id: user?.id ?? null,
+          medico_nombre: atencion.medico?.nombre_completo ?? user?.email ?? null,
+          tipo: notaTipo,
+          contenido: notaContenido.trim(),
+        })
+        .select("*")
+        .single();
+      if (error) throw error;
+      setNotasEvolucion((prev) => [inserted as NotaEvolucionHCO, ...prev]);
+      setNotaContenido("");
+      await registrarEventoAuditoria({
+        atencionId: atencion.id,
+        accion: "nota_evolucion_agregada",
+        detalle: { tipo: notaTipo },
+      });
+      toast.success(`${notaTipo} registrada de forma inalterable.`);
+    } catch (err) {
+      toast.error(
+        getErrorMessage(
+          err,
+          "No se pudo guardar la nota (verifica que ejecutaste 003_res1843_william_specs.sql)"
+        )
+      );
+    } finally {
+      setSavingNota(false);
+    }
+  };
+
+  const handleAplicarReglaLaboratorio = (
+    idx: number,
+    nombreLab: string,
+    valorRaw: string
+  ) => {
+    if (isFirmada) return;
+    setValue(`clinicos.paraclinicos.${idx}.valor_numerico`, valorRaw, {
+      shouldDirty: true,
+    });
+    const ev = evaluarValorLaboratorio(nombreLab, valorRaw, sexoPaciente);
+    if (!ev) return;
+
+    setValue(`clinicos.paraclinicos.${idx}.realizado`, true, {
+      shouldDirty: true,
+    });
+    setValue(`clinicos.paraclinicos.${idx}.resultado`, ev.clasificacion, {
+      shouldDirty: true,
+    });
+    setValue(`clinicos.paraclinicos.${idx}.hallazgos`, ev.interpretacion, {
+      shouldDirty: true,
+    });
+    if (!paraclinicos[idx]?.consentimiento) {
+      setValue(`clinicos.paraclinicos.${idx}.consentimiento`, "Sí", {
+        shouldDirty: true,
+      });
+    }
+
+    if (ev.clasificacion === "Anormal" && ev.codigoCIE10Sugerido) {
+      const existsDx = diagnosticos.some(
+        (d) => d.codigo.toUpperCase() === ev.codigoCIE10Sugerido!.toUpperCase()
+      );
+      if (!existsDx) {
+        handleAddDiagnostico(ev.codigoCIE10Sugerido);
+      }
+      if (ev.esGrave && ev.remisionSugerida) {
+        const currRem = getValues("clinicos.remisiones") ?? [];
+        if (!currRem.includes(ev.remisionSugerida)) {
+          setValue("clinicos.remisiones", [...currRem, ev.remisionSugerida], {
+            shouldDirty: true,
+          });
+        }
+        toast.warning(
+          `Hallazgo grave en ${nombreLab}: se añadió remisión automática a ${ev.remisionSugerida}.`
+        );
+      }
+    }
+  };
+
   const navigateToSistema = (sistema: string) => {
     const lower = sistema.toLowerCase();
     if (
@@ -1129,6 +1269,11 @@ export default function ConsultaMedicaPage({
                   ? "En consulta"
                   : "Pendiente QR"}
             </Badge>
+            {atencion.modalidad === "Virtual" && (
+              <Badge variant="info" className="text-[11px]">
+                Virtual
+              </Badge>
+            )}
             {nombrePrestador && (
               <Badge variant="outline" className="text-[11px] hidden xl:inline-flex">
                 {nombrePrestador}
@@ -1142,13 +1287,24 @@ export default function ConsultaMedicaPage({
             {atencion.paciente?.sexo} ·{" "}
             {TIPO_EVALUACION_LABELS[atencion.tipo_evaluacion] ??
               atencion.tipo_evaluacion}{" "}
-            · <strong>{atencion.empresa_usuaria?.razon_social}</strong> (
+            ({atencion.modalidad ?? "Presencial"}) ·{" "}
+            <strong>{atencion.empresa_usuaria?.razon_social}</strong> (
             {atencion.cargo}) · EPS: {atencion.eps || "—"} / ARL:{" "}
             {atencion.arl || "—"}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setShowCriteriosModal(true)}
+            title="Ver y verificar criterios específicos del profesiograma de la empresa cliente"
+          >
+            <Building2 className="h-3.5 w-3.5 text-primary" />
+            Criterios Empresa
+          </Button>
           {!isFirmada ? (
             <>
               <Button
@@ -1184,6 +1340,7 @@ export default function ConsultaMedicaPage({
               atencion={atencion}
               autorreporte={watchedAutorreporte}
               clinicos={watchedClinicos}
+              notasEvolucion={notasEvolucion}
             />
           )}
         </div>
@@ -2093,7 +2250,7 @@ export default function ConsultaMedicaPage({
                 </div>
               )}
 
-              {/* AT / EL / Incapacidades + 8 Antecedentes + Familiares en grilla compacta */}
+              {/* AT / EL / Incapacidades + 10 Antecedentes + Familiares en grilla compacta */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                 {(
                   [
@@ -2110,9 +2267,11 @@ export default function ConsultaMedicaPage({
                     ["farmacologicos", "Farmacológicos", "pers"],
                     ["alergicos", "Alérgicos", "pers"],
                     ["hospitalizaciones", "Hospitalizaciones", "pers"],
-                    ["salud_mental", "Salud mental", "pers"],
+                    ["salud_mental", "Psiquiátricos / Salud mental", "pers"],
                     ["transfusiones", "Transfusiones", "pers"],
-                    ["antecedentes_familiares", "Familiares", "root"],
+                    ["fobias", "Fobias", "pers"],
+                    ["otros", "Otros personales", "pers"],
+                    ["antecedentes_familiares", "Familiares (general)", "root"],
                   ] as const
                 ).map(([key, label, scope]) => {
                   const path =
@@ -2163,20 +2322,106 @@ export default function ConsultaMedicaPage({
                         </div>
                       </div>
                       {esPos && (
-                        <Input
-                          className="h-7 text-xs bg-white"
-                          placeholder="Detalle..."
-                          {...register(`${path}.detalle`)}
-                        />
+                        <div className="space-y-1">
+                          {key === "accidentes_trabajo" && (
+                            <Input
+                              className="h-6 text-[11px] bg-white"
+                              placeholder="Tipo de accidente..."
+                              {...register(`${path}.tipo_accidente`)}
+                            />
+                          )}
+                          <Input
+                            className="h-7 text-xs bg-white"
+                            placeholder="Detalle..."
+                            {...register(`${path}.detalle`)}
+                          />
+                          {key !== "antecedentes_familiares" && (
+                            <div className="grid grid-cols-2 gap-1">
+                              <Input
+                                type="date"
+                                className="h-6 text-[10px] px-1 bg-white"
+                                title="Fecha diagnóstico / evento"
+                                {...register(`${path}.fecha_diagnostico`)}
+                              />
+                              <Select
+                                className="h-6 text-[10px] px-1 bg-white"
+                                {...register(`${path}.secuelas`)}
+                              >
+                                <option value="No">Secuelas: No</option>
+                                <option value="Sí">Secuelas: Sí</option>
+                              </Select>
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
                 })}
               </div>
 
-              {/* Hábitos completos y 6 Vacunas */}
+              {/* 9 Antecedentes Familiares individuales ("Niega" por defecto) */}
+              <div className="space-y-1.5 border-t border-border pt-3">
+                <Label className="text-xs font-semibold">
+                  Antecedentes Familiares por Patología (&quot;Niega&quot; por defecto)
+                </Label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+                  {ANTECEDENTES_FAMILIARES_CATALOGO.map((fam) => {
+                    const fval = watchedAutorreporte
+                      .antecedentes_familiares_detalle?.[fam.key] ?? {
+                      tiene: "No" as const,
+                      detalle: "",
+                    };
+                    const tieneHallazgo = fval.tiene === "Sí";
+                    return (
+                      <div
+                        key={fam.key}
+                        className={`rounded border p-1.5 space-y-1 ${
+                          tieneHallazgo
+                            ? "border-amber-400 bg-amber-50/40"
+                            : "border-border"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-medium truncate">
+                            {fam.label}
+                          </span>
+                          <Select
+                            className="w-16 h-6 text-[10px] px-1 shrink-0"
+                            value={fval.tiene}
+                            onChange={(e) => {
+                              const nextTiene = e.target.value as "No" | "Sí";
+                              setValue(
+                                `autorreporte.antecedentes_familiares_detalle.${fam.key}`,
+                                {
+                                  tiene: nextTiene,
+                                  detalle: nextTiene === "No" ? "" : fval.detalle,
+                                },
+                                { shouldDirty: true }
+                              );
+                            }}
+                          >
+                            <option value="No">Niega</option>
+                            <option value="Sí">Sí</option>
+                          </Select>
+                        </div>
+                        {tieneHallazgo && (
+                          <Input
+                            className="h-6 text-[11px] bg-white"
+                            placeholder="Parentesco / detalle..."
+                            {...register(
+                              `autorreporte.antecedentes_familiares_detalle.${fam.key}.detalle`
+                            )}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Hábitos completos (con Vaper + Actividad física 4 tipos) y Vacunas detalladas */}
               <div className="space-y-3 border-t border-border pt-3">
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2">
                   <div>
                     <Label className="text-[11px]">Tabaco</Label>
                     <Select
@@ -2186,6 +2431,16 @@ export default function ConsultaMedicaPage({
                       <option value="No">No fuma</option>
                       <option value="Sí">Fumador</option>
                       <option value="Exfumador">Exfumador</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">Vaper</Label>
+                    <Select
+                      className="h-7 text-xs"
+                      {...register("autorreporte.habitos.vaper")}
+                    >
+                      <option value="No">No</option>
+                      <option value="Sí">Sí</option>
                     </Select>
                   </div>
                   <div>
@@ -2267,22 +2522,76 @@ export default function ConsultaMedicaPage({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                {/* Actividad física detallada (4 tipos en "Niega") */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {(
                     [
-                      ["tetanos", "Tétanos"],
-                      ["hepatitis_b", "Hepatitis B"],
-                      ["influenza", "Influenza"],
-                      ["covid19", "COVID-19"],
-                      ["fiebre_amarilla", "Fiebre amarilla"],
-                      ["sarampion_rubeola", "Sarampión-Rub."],
+                      ["manual", "Act. Manual"],
+                      ["deportes", "Deportes"],
+                      ["deportes_choque", "Deportes de choque"],
+                      ["oficios_domesticos", "Oficios domésticos"],
                     ] as const
-                  ).map(([vk, vlabel]) => (
-                    <div key={vk}>
-                      <Label className="text-[11px]">{vlabel}</Label>
+                  ).map(([akey, alabel]) => {
+                    const actVal = watchedAutorreporte
+                      .actividad_fisica_detalle?.[akey] ?? {
+                      tiene: "No" as const,
+                      detalle: "",
+                    };
+                    const esSi = actVal.tiene === "Sí";
+                    return (
+                      <div
+                        key={akey}
+                        className={`rounded border p-1.5 space-y-1 ${
+                          esSi ? "border-amber-300 bg-amber-50/40" : "border-border"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-medium truncate">
+                            {alabel}
+                          </span>
+                          <Select
+                            className="w-16 h-6 text-[10px] px-1 shrink-0"
+                            value={actVal.tiene}
+                            onChange={(e) => {
+                              const nextTiene = e.target.value as "No" | "Sí";
+                              setValue(
+                                `autorreporte.actividad_fisica_detalle.${akey}`,
+                                {
+                                  tiene: nextTiene,
+                                  detalle: nextTiene === "No" ? "" : actVal.detalle,
+                                },
+                                { shouldDirty: true }
+                              );
+                            }}
+                          >
+                            <option value="No">Niega</option>
+                            <option value="Sí">Sí</option>
+                          </Select>
+                        </div>
+                        {esSi && (
+                          <Input
+                            className="h-6 text-[11px] bg-white"
+                            placeholder="Observaciones..."
+                            {...register(
+                              `autorreporte.actividad_fisica_detalle.${akey}.detalle`
+                            )}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Vacunación detallada: Tétanos 3 dosis, Fiebre amarilla + fecha, Hep B, Hep C, etc. */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 pt-1">
+                  <div className="lg:col-span-4 rounded border border-border p-2 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <Label className="text-[11px] font-semibold">
+                        Tétanos (3 dosis)
+                      </Label>
                       <Select
-                        className="h-7 text-xs"
-                        {...register(`autorreporte.vacunas.${vk}`)}
+                        className="w-24 h-6 text-[10px] px-1"
+                        {...register("autorreporte.vacunas.tetanos")}
                       >
                         <option value="Completo">Completo</option>
                         <option value="Incompleto">Incompleto</option>
@@ -2291,7 +2600,88 @@ export default function ConsultaMedicaPage({
                         <option value="No">No</option>
                       </Select>
                     </div>
-                  ))}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="accent-primary"
+                          {...register("autorreporte.vacunas.tetanos_dosis1")}
+                        />
+                        Dosis 1
+                      </label>
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="accent-primary"
+                          {...register("autorreporte.vacunas.tetanos_dosis2")}
+                        />
+                        Dosis 2
+                      </label>
+                      <div className="flex items-center gap-1 flex-1 min-w-[110px]">
+                        <span className="text-[10px] text-muted-foreground">
+                          3ra:
+                        </span>
+                        <Input
+                          type="date"
+                          className="h-6 text-[10px] px-1"
+                          {...register(
+                            "autorreporte.vacunas.tetanos_fecha_dosis3"
+                          )}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-3 rounded border border-border p-2 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <Label className="text-[11px] font-semibold">
+                        Fiebre amarilla
+                      </Label>
+                      <Select
+                        className="w-24 h-6 text-[10px] px-1"
+                        {...register("autorreporte.vacunas.fiebre_amarilla")}
+                      >
+                        <option value="No sabe">No sabe</option>
+                        <option value="Sí">Sí (Única)</option>
+                        <option value="No">No</option>
+                        <option value="Completo">Completo</option>
+                      </Select>
+                    </div>
+                    <Input
+                      type="date"
+                      className="h-6 text-[10px] px-1"
+                      title="Fecha dosis única Fiebre Amarilla"
+                      {...register(
+                        "autorreporte.vacunas.fiebre_amarilla_fecha"
+                      )}
+                    />
+                  </div>
+
+                  <div className="lg:col-span-5 grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                    {(
+                      [
+                        ["hepatitis_b", "Hep. B"],
+                        ["hepatitis_c", "Hep. C"],
+                        ["influenza", "Influenza"],
+                        ["covid19", "COVID-19"],
+                        ["sarampion_rubeola", "Saramp.-Rub."],
+                      ] as const
+                    ).map(([vk, vlabel]) => (
+                      <div key={vk}>
+                        <Label className="text-[10px]">{vlabel}</Label>
+                        <Select
+                          className="h-7 text-[11px] px-1"
+                          {...register(`autorreporte.vacunas.${vk}`)}
+                        >
+                          <option value="No sabe">No sabe</option>
+                          <option value="Completo">Completo</option>
+                          <option value="Incompleto">Incompleto</option>
+                          <option value="Sí">Sí</option>
+                          <option value="No">No</option>
+                        </Select>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -2404,120 +2794,220 @@ export default function ConsultaMedicaPage({
                 />
               </div>
 
-              {/* Gineco-obstétricos solo si es mujer */}
-              {esMujer && (
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 border-t border-border pt-3">
-                  <div>
-                    <Label className="text-[11px]">Menarquia / Ciclos</Label>
-                    <div className="grid grid-cols-2 gap-1">
-                      <Input
-                        className="h-7 text-xs px-1"
-                        placeholder="Edad"
-                        {...register("autorreporte.gineco_obstetricos.menarquia")}
-                      />
-                      <Input
-                        className="h-7 text-xs px-1"
-                        {...register("autorreporte.gineco_obstetricos.ciclos")}
-                      />
+              {/* Gineco-obstétricos solo si es mujer (G=0 bloquea P/C/A/L/E) */}
+              {esMujer && (() => {
+                const gObj = (watchedAutorreporte.gineco_obstetricos ??
+                  DEFAULT_AUTORREPORTE.gineco_obstetricos!) as NonNullable<
+                  DatosAutorreporte["gineco_obstetricos"]
+                >;
+                const gVal = parseInt(String(gObj.gestaciones ?? "0"), 10);
+                const bloquearDesglose = !Number.isFinite(gVal) || gVal <= 0;
+                const ginecoCheck = validarDesgloseGineco(gObj);
+                return (
+                  <div className="space-y-2 border-t border-border pt-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                      <div>
+                        <Label className="text-[11px]">Menarquia / Ciclos</Label>
+                        <div className="grid grid-cols-2 gap-1">
+                          <Input
+                            className="h-7 text-xs px-1"
+                            placeholder="Edad"
+                            {...register(
+                              "autorreporte.gineco_obstetricos.menarquia"
+                            )}
+                          />
+                          <Input
+                            className="h-7 text-xs px-1"
+                            {...register(
+                              "autorreporte.gineco_obstetricos.ciclos"
+                            )}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <Label className="text-[11px]">FUM</Label>
+                        <Input
+                          type="date"
+                          className="h-7 text-xs"
+                          {...register("autorreporte.gineco_obstetricos.fum")}
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <Label className="text-[11px]">
+                          G / P / C / A / Leg / Ect / V
+                        </Label>
+                        <div className="grid grid-cols-7 gap-0.5">
+                          <Input
+                            type="number"
+                            min={0}
+                            className="h-7 text-[10px] px-0.5 text-center font-semibold"
+                            title="Gestaciones / Embarazos"
+                            value={gObj.gestaciones ?? "0"}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setValue(
+                                "autorreporte.gineco_obstetricos.gestaciones",
+                                v,
+                                { shouldDirty: true }
+                              );
+                              if (parseInt(v, 10) <= 0 || v === "") {
+                                setValue("autorreporte.gineco_obstetricos.partos", "0");
+                                setValue("autorreporte.gineco_obstetricos.cesareas", "0");
+                                setValue("autorreporte.gineco_obstetricos.abortos", "0");
+                                setValue("autorreporte.gineco_obstetricos.legrados", "0");
+                                setValue("autorreporte.gineco_obstetricos.ectopicos", "0");
+                                setValue("autorreporte.gineco_obstetricos.vivos", "0");
+                              }
+                            }}
+                          />
+                          <Input
+                            type="number"
+                            min={0}
+                            disabled={isFirmada || bloquearDesglose}
+                            className="h-7 text-[10px] px-0.5 text-center"
+                            title="Partos"
+                            {...register("autorreporte.gineco_obstetricos.partos")}
+                          />
+                          <Input
+                            type="number"
+                            min={0}
+                            disabled={isFirmada || bloquearDesglose}
+                            className="h-7 text-[10px] px-0.5 text-center"
+                            title="Cesáreas"
+                            {...register("autorreporte.gineco_obstetricos.cesareas")}
+                          />
+                          <Input
+                            type="number"
+                            min={0}
+                            disabled={isFirmada || bloquearDesglose}
+                            className="h-7 text-[10px] px-0.5 text-center"
+                            title="Abortos"
+                            {...register("autorreporte.gineco_obstetricos.abortos")}
+                          />
+                          <Input
+                            type="number"
+                            min={0}
+                            disabled={isFirmada || bloquearDesglose}
+                            className="h-7 text-[10px] px-0.5 text-center"
+                            title="Legrados"
+                            {...register("autorreporte.gineco_obstetricos.legrados")}
+                          />
+                          <Input
+                            type="number"
+                            min={0}
+                            disabled={isFirmada || bloquearDesglose}
+                            className="h-7 text-[10px] px-0.5 text-center"
+                            title="Ectópicos"
+                            {...register("autorreporte.gineco_obstetricos.ectopicos")}
+                          />
+                          <Input
+                            type="number"
+                            min={0}
+                            disabled={isFirmada || bloquearDesglose}
+                            className="h-7 text-[10px] px-0.5 text-center"
+                            title="Vivos"
+                            {...register("autorreporte.gineco_obstetricos.vivos")}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <Label className="text-[11px]">¿Planifica? / Método</Label>
+                        <div className="grid grid-cols-3 gap-1">
+                          <Select
+                            className="h-7 text-[11px] px-1"
+                            {...register("autorreporte.gineco_obstetricos.planifica")}
+                          >
+                            <option value="No">No</option>
+                            <option value="Sí">Sí</option>
+                          </Select>
+                          <Select
+                            className="h-7 text-[11px] px-1 col-span-2"
+                            disabled={isFirmada || gObj.planifica !== "Sí"}
+                            {...register(
+                              "autorreporte.gineco_obstetricos.metodo_planificacion"
+                            )}
+                          >
+                            <option value="">Método...</option>
+                            {METODOS_PLANIFICACION.map((m) => (
+                              <option key={m} value={m}>
+                                {m}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      </div>
+                      <div>
+                        <Label className="text-[11px]">Mamografía / Gest.</Label>
+                        <div className="grid grid-cols-2 gap-1">
+                          <Select
+                            className="h-7 text-[10px] px-1"
+                            {...register(
+                              "autorreporte.gineco_obstetricos.mamografia"
+                            )}
+                          >
+                            <option value="No">Mam: No</option>
+                            <option value="Sí">Mam: Sí</option>
+                          </Select>
+                          <Select
+                            className="h-7 text-[10px] px-1"
+                            {...register(
+                              "autorreporte.gineco_obstetricos.gestacion_actual"
+                            )}
+                          >
+                            <option value="No">Gest: No</option>
+                            <option value="Sí">Gest: Sí</option>
+                            <option value="No responde">No resp.</option>
+                          </Select>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                      <div>
+                        <Label className="text-[11px]">¿Citología realizada?</Label>
+                        <Select
+                          className="h-7 text-xs"
+                          {...register(
+                            "autorreporte.gineco_obstetricos.citologia_realizada"
+                          )}
+                        >
+                          <option value="No">No</option>
+                          <option value="Sí">Sí</option>
+                        </Select>
+                      </div>
+                      {gObj.citologia_realizada === "Sí" && (
+                        <>
+                          <div>
+                            <Label className="text-[11px]">Fecha citología</Label>
+                            <Input
+                              type="date"
+                              className="h-7 text-xs"
+                              {...register(
+                                "autorreporte.gineco_obstetricos.ultima_citologia"
+                              )}
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-[11px]">Resultado citología</Label>
+                            <Input
+                              className="h-7 text-xs"
+                              placeholder="Normal"
+                              {...register(
+                                "autorreporte.gineco_obstetricos.resultado_citologia"
+                              )}
+                            />
+                          </div>
+                        </>
+                      )}
+                      {ginecoCheck && (
+                        <div className="sm:col-span-4 text-[11px] text-amber-800 bg-amber-50 border border-amber-300 rounded px-2 py-1">
+                          {ginecoCheck}
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div>
-                    <Label className="text-[11px]">FUM</Label>
-                    <Input
-                      type="date"
-                      className="h-7 text-xs"
-                      {...register("autorreporte.gineco_obstetricos.fum")}
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-[11px]">G / P / A / C / V</Label>
-                    <div className="grid grid-cols-5 gap-0.5">
-                      <Input
-                        className="h-7 text-[10px] px-0.5 text-center"
-                        {...register("autorreporte.gineco_obstetricos.gestaciones")}
-                      />
-                      <Input
-                        className="h-7 text-[10px] px-0.5 text-center"
-                        {...register("autorreporte.gineco_obstetricos.partos")}
-                      />
-                      <Input
-                        className="h-7 text-[10px] px-0.5 text-center"
-                        {...register("autorreporte.gineco_obstetricos.abortos")}
-                      />
-                      <Input
-                        className="h-7 text-[10px] px-0.5 text-center"
-                        {...register("autorreporte.gineco_obstetricos.cesareas")}
-                      />
-                      <Input
-                        className="h-7 text-[10px] px-0.5 text-center"
-                        {...register("autorreporte.gineco_obstetricos.vivos")}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <Label className="text-[11px]">¿Planifica? / Método</Label>
-                    <div className="grid grid-cols-3 gap-1">
-                      <Select
-                        className="h-7 text-[11px] px-1"
-                        {...register("autorreporte.gineco_obstetricos.planifica")}
-                      >
-                        <option value="No">No</option>
-                        <option value="Sí">Sí</option>
-                      </Select>
-                      <Input
-                        className="h-7 text-xs col-span-2"
-                        placeholder="Método..."
-                        {...register(
-                          "autorreporte.gineco_obstetricos.metodo_planificacion"
-                        )}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <Label className="text-[11px]">Últ. citología / Res.</Label>
-                    <div className="grid grid-cols-2 gap-1">
-                      <Input
-                        type="date"
-                        className="h-7 text-[10px] px-1"
-                        {...register(
-                          "autorreporte.gineco_obstetricos.ultima_citologia"
-                        )}
-                      />
-                      <Input
-                        className="h-7 text-xs px-1"
-                        placeholder="Res."
-                        {...register(
-                          "autorreporte.gineco_obstetricos.resultado_citologia"
-                        )}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <Label className="text-[11px]">Mamografía / Gest.</Label>
-                    <div className="grid grid-cols-2 gap-1">
-                      <Select
-                        className="h-7 text-[10px] px-1"
-                        {...register(
-                          "autorreporte.gineco_obstetricos.mamografia"
-                        )}
-                      >
-                        <option value="No">Mam: No</option>
-                        <option value="Sí">Mam: Sí</option>
-                      </Select>
-                      <Select
-                        className="h-7 text-[10px] px-1"
-                        {...register(
-                          "autorreporte.gineco_obstetricos.gestacion_actual"
-                        )}
-                      >
-                        <option value="No">Gest: No</option>
-                        <option value="Sí">Gest: Sí</option>
-                        <option value="No responde">No resp.</option>
-                      </Select>
-                    </div>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Historia laboral previa */}
               <div className="space-y-2 border-t border-border pt-3">
@@ -2759,27 +3249,68 @@ export default function ConsultaMedicaPage({
                 </div>
               </div>
 
-              {/* Revisión por sistemas + Anexos compactos */}
+              {/* Revisión por sistemas (16 órganos con Niega / Hallazgo) + Anexos compactos */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 border-t border-border pt-3">
-                <div className="lg:col-span-7 space-y-1.5">
+                <div className="lg:col-span-8 space-y-1.5">
                   <Label className="text-xs font-semibold">
-                    Revisión por Sistemas (&quot;Niega&quot; por defecto)
+                    Revisión por Sistemas — 16 órganos (&quot;Niega&quot; por defecto; cambia a Hallazgo solo si hay síntoma)
                   </Label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    {SISTEMAS_REVISION.map((s) => (
-                      <div key={s.key}>
-                        <Label className="text-[10px] text-muted-foreground truncate block">
-                          {s.label.split("(")[0]}
-                        </Label>
-                        <Input
-                          className="h-7 text-xs"
-                          {...register(`clinicos.revision_sistemas.${s.key}`)}
-                        />
-                      </div>
-                    ))}
+                    {SISTEMAS_REVISION.map((s) => {
+                      const sval =
+                        watchedClinicos.revision_sistemas?.[s.key] ?? "Niega";
+                      const tieneHallazgo =
+                        sval.trim().toLowerCase() !== "niega" &&
+                        sval.trim() !== "";
+                      return (
+                        <div
+                          key={s.key}
+                          className={`rounded border p-1.5 space-y-1 ${
+                            tieneHallazgo
+                              ? "border-amber-400 bg-amber-50/50"
+                              : "border-border bg-white"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-medium truncate">
+                              {s.label}
+                            </span>
+                            <Select
+                              className={`w-18 h-6 text-[10px] px-1 shrink-0 ${
+                                tieneHallazgo
+                                  ? "border-amber-500 font-semibold text-amber-900"
+                                  : "text-emerald-800"
+                              }`}
+                              value={tieneHallazgo ? "Hallazgo" : "Niega"}
+                              onChange={(e) => {
+                                setValue(
+                                  `clinicos.revision_sistemas.${s.key}`,
+                                  e.target.value === "Niega"
+                                    ? "Niega"
+                                    : "Hallazgo: ",
+                                  { shouldDirty: true }
+                                );
+                              }}
+                            >
+                              <option value="Niega">Niega</option>
+                              <option value="Hallazgo">Hallazgo</option>
+                            </Select>
+                          </div>
+                          {tieneHallazgo && (
+                            <Input
+                              className="h-6 text-[11px] bg-white"
+                              placeholder="Describa síntoma..."
+                              {...register(
+                                `clinicos.revision_sistemas.${s.key}`
+                              )}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-                <div className="lg:col-span-5 grid grid-cols-2 gap-2">
+                <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
                   <div className="rounded border border-border p-2 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-semibold">Alturas</span>
@@ -2892,107 +3423,160 @@ export default function ConsultaMedicaPage({
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
-                {paraclinicos.map((p, idx) => (
-                  <div
-                    key={`${p.nombre}-${idx}`}
-                    className={`rounded border p-2 space-y-1.5 ${
-                      p.resultado === "Anormal" || p.consentimiento === "Negativa"
-                        ? "border-amber-400 bg-amber-50/50"
-                        : "border-border"
-                    }`}
-                  >
-                    <div className="grid grid-cols-12 gap-1.5 items-center">
-                      <span className="col-span-4 text-xs font-medium truncate">
-                        {p.nombre}
-                      </span>
-                      <div className="col-span-4">
-                        <Select
-                          className="h-7 text-[11px] px-1"
-                          value={p.consentimiento ?? "No aplica"}
-                          title="Consentimiento previo (Art. 18 Res. 1843)"
-                          onChange={(e) =>
-                            setValue(
-                              `clinicos.paraclinicos.${idx}.consentimiento`,
-                              e.target.value as
-                                | "Sí"
-                                | "Negativa"
-                                | "No aplica",
-                              { shouldDirty: true }
-                            )
-                          }
-                        >
-                          <option value="No aplica">Cons.: N/A</option>
-                          <option value="Sí">Cons.: Sí (Art. 18)</option>
-                          <option value="Negativa">Negativa trabajador</option>
-                        </Select>
-                      </div>
-                      <div className="col-span-4">
-                        <Select
-                          className="h-7 text-[11px] px-1"
-                          value={p.resultado}
-                          onChange={(e) => {
-                            const res = e.target.value as
-                              | "No realizado"
-                              | "Normal"
-                              | "Anormal";
-                            setValue(
-                              `clinicos.paraclinicos.${idx}.resultado`,
-                              res,
-                              { shouldDirty: true }
-                            );
-                            setValue(
-                              `clinicos.paraclinicos.${idx}.realizado`,
-                              res !== "No realizado",
-                              { shouldDirty: true }
-                            );
-                            if (res !== "No realizado" && !p.consentimiento) {
+                {paraclinicos.map((p, idx) => {
+                  const reglaLab = buscarReglaLaboratorio(p.nombre);
+                  return (
+                    <div
+                      key={`${p.nombre}-${idx}`}
+                      className={`rounded border p-2 space-y-1.5 ${
+                        p.resultado === "Anormal" ||
+                        p.consentimiento === "Negativa"
+                          ? "border-amber-400 bg-amber-50/50"
+                          : "border-border"
+                      }`}
+                    >
+                      <div className="grid grid-cols-12 gap-1.5 items-center">
+                        <span className="col-span-4 text-xs font-medium truncate">
+                          {p.nombre}
+                        </span>
+                        <div className="col-span-4">
+                          <Select
+                            className="h-7 text-[11px] px-1"
+                            value={p.consentimiento ?? "No aplica"}
+                            title="Consentimiento previo (Art. 18 Res. 1843)"
+                            onChange={(e) =>
                               setValue(
                                 `clinicos.paraclinicos.${idx}.consentimiento`,
-                                "Sí",
+                                e.target.value as
+                                  | "Sí"
+                                  | "Negativa"
+                                  | "No aplica",
                                 { shouldDirty: true }
-                              );
+                              )
                             }
-                            if (res === "Normal" && !p.hallazgos) {
+                          >
+                            <option value="No aplica">Cons.: N/A</option>
+                            <option value="Sí">Cons.: Sí (Art. 18)</option>
+                            <option value="Negativa">Negativa trabajador</option>
+                          </Select>
+                        </div>
+                        <div className="col-span-4">
+                          <Select
+                            className="h-7 text-[11px] px-1"
+                            value={p.resultado}
+                            onChange={(e) => {
+                              const res = e.target.value as
+                                | "No realizado"
+                                | "Normal"
+                                | "Anormal";
                               setValue(
-                                `clinicos.paraclinicos.${idx}.hallazgos`,
-                                "Sin alteraciones",
+                                `clinicos.paraclinicos.${idx}.resultado`,
+                                res,
                                 { shouldDirty: true }
                               );
-                            } else if (res === "No realizado") {
                               setValue(
-                                `clinicos.paraclinicos.${idx}.hallazgos`,
-                                "",
+                                `clinicos.paraclinicos.${idx}.realizado`,
+                                res !== "No realizado",
                                 { shouldDirty: true }
                               );
-                            }
-                          }}
-                        >
-                          <option value="No realizado">No realizado</option>
-                          <option value="Normal">Normal</option>
-                          <option value="Anormal">Anormal</option>
-                        </Select>
+                              if (res !== "No realizado" && !p.consentimiento) {
+                                setValue(
+                                  `clinicos.paraclinicos.${idx}.consentimiento`,
+                                  "Sí",
+                                  { shouldDirty: true }
+                                );
+                              }
+                              if (res === "Normal" && !p.hallazgos) {
+                                setValue(
+                                  `clinicos.paraclinicos.${idx}.hallazgos`,
+                                  "Sin alteraciones",
+                                  { shouldDirty: true }
+                                );
+                              } else if (res === "No realizado") {
+                                setValue(
+                                  `clinicos.paraclinicos.${idx}.hallazgos`,
+                                  "",
+                                  { shouldDirty: true }
+                                );
+                              }
+                            }}
+                          >
+                            <option value="No realizado">No realizado</option>
+                            <option value="Normal">Normal</option>
+                            <option value="Anormal">Anormal</option>
+                          </Select>
+                        </div>
                       </div>
+
+                      {reglaLab && (
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            type="number"
+                            step="0.1"
+                            className="h-7 w-32 text-xs bg-white"
+                            placeholder={`Valor (${reglaLab.unidad})`}
+                            value={p.valor_numerico ?? ""}
+                            onChange={(e) =>
+                              setValue(
+                                `clinicos.paraclinicos.${idx}.valor_numerico`,
+                                e.target.value,
+                                { shouldDirty: true }
+                              )
+                            }
+                            onBlur={(e) => {
+                              if (e.target.value.trim()) {
+                                handleAplicarReglaLaboratorio(
+                                  idx,
+                                  p.nombre,
+                                  e.target.value
+                                );
+                              }
+                            }}
+                          />
+                          {!isFirmada && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-[11px] px-2"
+                              onClick={() =>
+                                handleAplicarReglaLaboratorio(
+                                  idx,
+                                  p.nombre,
+                                  p.valor_numerico ?? ""
+                                )
+                              }
+                            >
+                              <Sparkles className="h-3 w-3 text-primary" />
+                              Evaluar rango
+                            </Button>
+                          )}
+                          <span className="text-[10px] text-muted-foreground truncate">
+                            Auto-clasifica Normal/Anormal y dispara CIE-10
+                          </span>
+                        </div>
+                      )}
+
+                      {p.resultado !== "No realizado" && (
+                        <Input
+                          className="h-7 text-xs bg-white"
+                          placeholder="Valor / hallazgo / interpretación..."
+                          {...register(`clinicos.paraclinicos.${idx}.hallazgos`)}
+                        />
+                      )}
+
+                      {p.consentimiento === "Negativa" && (
+                        <Input
+                          className="h-7 text-xs bg-white border-amber-400"
+                          placeholder="Art. 18: Registre consecuencias explicadas ante la negativa del trabajador..."
+                          {...register(
+                            `clinicos.paraclinicos.${idx}.consecuencias_negativa`
+                          )}
+                        />
+                      )}
                     </div>
-
-                    {p.resultado !== "No realizado" && (
-                      <Input
-                        className="h-7 text-xs bg-white"
-                        placeholder="Valor / hallazgo / interpretación..."
-                        {...register(`clinicos.paraclinicos.${idx}.hallazgos`)}
-                      />
-                    )}
-
-                    {p.consentimiento === "Negativa" && (
-                      <Input
-                        className="h-7 text-xs bg-white border-amber-400"
-                        placeholder="Art. 18: Registre consecuencias explicadas ante la negativa del trabajador..."
-                        {...register(
-                          `clinicos.paraclinicos.${idx}.consecuencias_negativa`
-                        )}
-                      />
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {!isFirmada && (
@@ -3145,16 +3729,19 @@ export default function ConsultaMedicaPage({
                       {...register("clinicos.detalle_seguimiento")}
                     />
                   </div>
-                  <div className="col-span-2 space-y-1">
-                    <Label className="text-xs">
-                      Análisis Clínico / Plan de Reintegro
-                    </Label>
-                    <Textarea
-                      rows={2}
-                      className="text-xs"
-                      {...register("clinicos.analisis_tratamiento")}
-                    />
-                  </div>
+                  {requiereAnalisis && (
+                    <div className="col-span-2 space-y-1">
+                      <Label className="text-xs text-amber-900 font-semibold">
+                        Análisis Clínico / Plan de Reintegro (Obligatorio en{" "}
+                        {atencion.tipo_evaluacion})
+                      </Label>
+                      <Textarea
+                        rows={2}
+                        className="text-xs border-amber-300 bg-amber-50/40"
+                        {...register("clinicos.analisis_tratamiento")}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -3288,11 +3875,240 @@ export default function ConsultaMedicaPage({
                 atencion={atencion}
                 autorreporte={watchedAutorreporte}
                 clinicos={watchedClinicos}
+                notasEvolucion={notasEvolucion}
               />
             </CardContent>
           </Card>
         )}
       </fieldset>
+
+      {/* ================= NOTAS ACLARATORIAS / EVOLUCIONES / ÓRDENES MÉDICAS (INALTERABLE POST-FIRMA) ================= */}
+      {(activeTab === "conducta" || isFirmada) && (
+        <Card className="border-border">
+          <CardHeader className="py-3">
+            <CardTitle className="text-sm flex items-center gap-2">
+              <FilePlus2 className="h-4 w-4 text-primary" />
+              Notas Aclaratorias, Evoluciones y Órdenes Médicas (Registro inalterable)
+              {notasEvolucion.length > 0 && (
+                <Badge variant="info">{notasEvolucion.length}</Badge>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-start">
+              <div className="md:col-span-3">
+                <Select
+                  className="h-8 text-xs"
+                  value={notaTipo}
+                  onChange={(e) =>
+                    setNotaTipo(e.target.value as NotaEvolucionHCO["tipo"])
+                  }
+                >
+                  <option value="Nota aclaratoria">Nota aclaratoria</option>
+                  <option value="Evolución">Evolución clínica</option>
+                  <option value="Orden médica">Orden médica / Paraclínico</option>
+                </Select>
+              </div>
+              <div className="md:col-span-7">
+                <Input
+                  className="h-8 text-xs"
+                  placeholder="Escriba nota aclaratoria, evolución o solicitud de orden médica (queda sellada con fecha y autor)..."
+                  value={notaContenido}
+                  onChange={(e) => setNotaContenido(e.target.value)}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="w-full h-8 text-xs"
+                  onClick={handleAddNotaEvolucion}
+                  disabled={savingNota || !notaContenido.trim()}
+                >
+                  {savingNota ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  Registrar
+                </Button>
+              </div>
+            </div>
+
+            {notasEvolucion.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Sin notas adicionales registradas. Puedes añadir evoluciones u
+                órdenes médicas incluso después de firmar la historia clínica.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {notasEvolucion.map((n) => (
+                  <div
+                    key={n.id}
+                    className="rounded-lg border border-border bg-secondary/20 px-3 py-2 text-xs space-y-0.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge
+                        variant={
+                          n.tipo === "Orden médica"
+                            ? "warning"
+                            : n.tipo === "Evolución"
+                              ? "info"
+                              : "outline"
+                        }
+                        className="text-[10px]"
+                      >
+                        {n.tipo}
+                      </Badge>
+                      <span className="text-[11px] text-muted-foreground">
+                        {new Date(n.created_at).toLocaleString("es-CO")}
+                        {n.medico_nombre ? ` · ${n.medico_nombre}` : ""}
+                      </span>
+                    </div>
+                    <p className="text-foreground whitespace-pre-wrap pt-0.5">
+                      {n.contenido}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ================= MODAL: CRITERIOS ESPECÍFICOS DE EMPRESA ================= */}
+      {showCriteriosModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-card rounded-xl border border-border shadow-xl max-w-2xl w-full max-h-[85vh] overflow-y-auto p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-primary" />
+                  Criterios Específicos de Empresa
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Profesiograma / requisitos definidos para{" "}
+                  <strong>{atencion.empresa_usuaria?.razon_social}</strong> (Cargo:{" "}
+                  {atencion.cargo}).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCriteriosModal(false)}
+                className="text-muted-foreground hover:text-foreground cursor-pointer p-1"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const criterios =
+                atencion.empresa_usuaria?.criterios_empresa ?? {};
+              const cumplimiento =
+                watchedClinicos.criterios_empresa_cumplimiento ?? {};
+              const tieneAlguno = AREAS_CRITERIOS_EMPRESA.some((a) =>
+                Boolean(criterios[a.key]?.aplica || criterios[a.key]?.criterio?.trim())
+              );
+
+              return (
+                <div className="space-y-3">
+                  {!tieneAlguno && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                      Esta empresa aún no tiene criterios específicos
+                      configurados. Puedes definirlos en el módulo{" "}
+                      <Link
+                        href="/dashboard/empresas"
+                        className="underline font-semibold"
+                      >
+                        Empresas
+                      </Link>
+                      . Aun así puedes marcar el cumplimiento por área clínica:
+                    </div>
+                  )}
+
+                  {criterios.observaciones_generales && (
+                    <div className="rounded-lg border border-border bg-secondary/30 p-2.5 text-xs">
+                      <strong>Observaciones generales del cliente:</strong>{" "}
+                      {criterios.observaciones_generales}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    {AREAS_CRITERIOS_EMPRESA.map((area) => {
+                      const areaCfg = criterios[area.key];
+                      const textoCriterio = areaCfg?.criterio?.trim();
+                      const estado = cumplimiento[area.key] ?? "No aplica";
+                      return (
+                        <div
+                          key={area.key}
+                          className={`rounded-lg border p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                            estado === "No cumple"
+                              ? "border-amber-400 bg-amber-50/50"
+                              : estado === "Cumple"
+                                ? "border-emerald-300 bg-emerald-50/40"
+                                : "border-border"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-xs font-semibold">
+                                {area.label}
+                              </p>
+                              {areaCfg?.aplica && (
+                                <Badge variant="info" className="text-[10px]">
+                                  Requerido por empresa
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              {textoCriterio ||
+                                (areaCfg?.aplica
+                                  ? "Área requerida según profesiograma del cliente"
+                                  : "Sin criterio específico definido")}
+                            </p>
+                          </div>
+                          <Select
+                            className="h-7 w-32 text-xs shrink-0 bg-white"
+                            disabled={isFirmada}
+                            value={estado}
+                            onChange={(e) =>
+                              setValue(
+                                "clinicos.criterios_empresa_cumplimiento",
+                                {
+                                  ...cumplimiento,
+                                  [area.key]: e.target.value as
+                                    | "Cumple"
+                                    | "No cumple"
+                                    | "No aplica",
+                                },
+                                { shouldDirty: true }
+                              )
+                            }
+                          >
+                            <option value="No aplica">No aplica</option>
+                            <option value="Cumple">Cumple</option>
+                            <option value="No cumple">No cumple</option>
+                          </Select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setShowCriteriosModal(false)}
+              >
+                Cerrar panel
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

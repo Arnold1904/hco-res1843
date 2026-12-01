@@ -6,6 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { createClient } from "@/lib/supabase/client";
 import { getErrorMessage } from "@/lib/utils";
 import { registrarEventoAuditoria } from "@/lib/auditoria";
+import { esCargoAdministrativo } from "@/lib/hco-lab-ranges";
 import {
   CLASES_RIESGO_ARL,
   DOMINANCIAS,
@@ -23,6 +24,7 @@ import type {
   ClaseRiesgoARL,
   Empresa,
   IpsSede,
+  ModalidadEvaluacion,
   PerfilCargo,
   Sexo,
   TipoEvaluacion,
@@ -90,6 +92,7 @@ export default function AdmisionesPage() {
   const [empresaMisionId, setEmpresaMisionId] = useState("");
   const [tipoEvaluacion, setTipoEvaluacion] =
     useState<TipoEvaluacion>("Ingreso");
+  const [modalidad, setModalidad] = useState<ModalidadEvaluacion>("Presencial");
   const [cargo, setCargo] = useState("");
   const [departamento, setDepartamento] = useState("Cundinamarca");
   const [ciudad, setCiudad] = useState("Bogotá D.C.");
@@ -300,8 +303,24 @@ export default function AdmisionesPage() {
   const handleSubmitAdmision = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!empresaUsuariaId) {
-      toast.error("Selecciona o crea una empresa usuaria.");
+      toast.error("Selecciona o crea una empresa contratante.");
       return;
+    }
+
+    // Regla de negocio: si es EST, exigir Empresa Usuaria y su actividad económica
+    if (selectedEmpresa?.es_temporal) {
+      if (!empresaMisionId) {
+        toast.error(
+          "Al ser Empresa de Servicios Temporales (EST), debes seleccionar obligatoriamente la Empresa Usuaria."
+        );
+        return;
+      }
+      const empMision = empresas.find((x) => x.id === empresaMisionId);
+      if (!empMision?.actividad_economica?.trim()) {
+        toast.warning(
+          "Recuerda registrar la actividad económica de la Empresa Usuaria en el módulo Empresas."
+        );
+      }
     }
 
     setSaving(true);
@@ -378,7 +397,15 @@ export default function AdmisionesPage() {
 
       const selectedPerfil = perfilesCargo.find((p) => p.id === perfilCargoId);
       const nowTime = new Date().toTimeString().slice(0, 5);
+      const eppInicial =
+        selectedPerfil?.epp_requeridos?.length
+          ? selectedPerfil.epp_requeridos
+          : esCargoAdministrativo(cargo)
+            ? ["Ninguno"]
+            : [];
+
       const initialClinicos: Record<string, unknown> = {
+        ...(eppInicial.length > 0 ? { epp_cargo_actual: eppInicial } : {}),
         ...(selectedSede
           ? {
               prestador_snapshot: {
@@ -404,7 +431,7 @@ export default function AdmisionesPage() {
               },
               riesgos_cargo_actual: selectedPerfil.riesgos_gtc45 ?? [],
               riesgos_cargo_detalle: selectedPerfil.riesgos_detalle ?? {},
-              epp_cargo_actual: selectedPerfil.epp_requeridos ?? [],
+              epp_cargo_actual: eppInicial,
               enfasis: selectedPerfil.enfasis_sugeridos ?? [],
             }
           : {}),
@@ -448,6 +475,7 @@ export default function AdmisionesPage() {
         ips_sede_id: ipsSedeId || null,
         departamento: departamento.trim() || null,
         hora: nowTime,
+        modalidad,
       };
 
       let atencionRes: { id: string; codigo: number; token_qr: string } | null =
@@ -928,20 +956,25 @@ export default function AdmisionesPage() {
 
               {selectedEmpresa?.es_temporal && (
                 <div className="space-y-1.5 md:col-span-3">
-                  <Label>
-                    Empresa usuaria / en misión (aplica por ser empresa de
-                    servicios temporales EST)
+                  <Label className="text-amber-900 font-semibold">
+                    Empresa usuaria / en misión * (Obligatoria por ser EST)
                   </Label>
                   <Select
+                    required
                     value={empresaMisionId}
                     onChange={(e) => setEmpresaMisionId(e.target.value)}
                   >
-                    <option value="">Selecciona empresa en misión...</option>
+                    <option value="">
+                      Selecciona obligatoriamente la empresa usuaria...
+                    </option>
                     {empresas
                       .filter((e) => e.id !== empresaUsuariaId)
                       .map((emp) => (
                         <option key={emp.id} value={emp.id}>
                           {emp.razon_social} (NIT {emp.nit})
+                          {emp.actividad_economica
+                            ? ` · ${emp.actividad_economica}`
+                            : " · Sin actividad económica"}
                         </option>
                       ))}
                   </Select>
@@ -987,6 +1020,19 @@ export default function AdmisionesPage() {
               </div>
 
               <div className="space-y-1.5">
+                <Label>Modalidad de atención</Label>
+                <Select
+                  value={modalidad}
+                  onChange={(e) =>
+                    setModalidad(e.target.value as ModalidadEvaluacion)
+                  }
+                >
+                  <option value="Presencial">Presencial</option>
+                  <option value="Virtual">Virtual / Telemedicina</option>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
                 <Label>Departamento</Label>
                 <Input
                   placeholder="Cundinamarca"
@@ -996,7 +1042,7 @@ export default function AdmisionesPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label>Ciudad</Label>
+                <Label>Ciudad / Municipio</Label>
                 <Input
                   placeholder="Bogotá D.C."
                   value={ciudad}

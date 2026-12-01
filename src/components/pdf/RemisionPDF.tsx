@@ -11,6 +11,7 @@ import type {
   AtencionHCO,
   DatosAutorreporte,
   DatosClinicos,
+  NotaEvolucionHCO,
 } from "@/types/hco";
 import { calcularEdad } from "@/lib/hco-mvp-config";
 
@@ -181,11 +182,17 @@ export function RemisionPDF({
   atencion,
   autorreporte,
   clinicos,
+  modo = "remision",
+  notasEvolucion = [],
 }: {
   atencion: AtencionHCO;
   autorreporte: DatosAutorreporte;
   clinicos: DatosClinicos;
+  modo?: "remision" | "orden";
+  notasEvolucion?: NotaEvolucionHCO[];
 }) {
+  const esOrdenMedica = modo === "orden";
+  const ordenesNotas = notasEvolucion.filter((n) => n.tipo === "Orden médica");
   const edad = calcularEdad(atencion.paciente?.fecha_nacimiento);
   const ipsNombre =
     atencion.ips_sede?.razon_social ||
@@ -218,7 +225,9 @@ export function RemisionPDF({
           )}
           <View style={styles.headerTop}>
             <Text style={styles.headerTitle}>
-              REMISIÓN / ORDEN DE VALORACIÓN MÉDICA
+              {esOrdenMedica
+                ? "ORDEN MÉDICA / SOLICITUD DE PARACLÍNICOS"
+                : "REMISIÓN / ORDEN DE VALORACIÓN MÉDICA"}
             </Text>
             <Text style={styles.headerSub}>
               Documento confidencial exclusivo para el trabajador — Contiene
@@ -343,14 +352,25 @@ export function RemisionPDF({
 
         {/* MOTIVO / RECOMENDACIONES MÉDICAS */}
         <Text style={styles.sectionBar}>
-          MOTIVO DE REMISIÓN Y RECOMENDACIONES MÉDICAS PARA EL TRABAJADOR
+          {esOrdenMedica
+            ? "ÓRDENES MÉDICAS / EXÁMENES COMPLEMENTARIOS SOLICITADOS"
+            : "MOTIVO DE REMISIÓN Y RECOMENDACIONES MÉDICAS PARA EL TRABAJADOR"}
         </Text>
         <View style={styles.blockContent}>
-          <Text>
-            {clinicos.recomendaciones_medicas ||
-              clinicos.recomendaciones ||
-              "Solicitar cita de valoración y control en su EPS."}
-          </Text>
+          {esOrdenMedica && ordenesNotas.length > 0 ? (
+            ordenesNotas.map((ord) => (
+              <Text key={ord.id} style={{ marginBottom: 4 }}>
+                • [{new Date(ord.created_at).toLocaleDateString("es-CO")}]{" "}
+                {ord.contenido}
+              </Text>
+            ))
+          ) : (
+            <Text>
+              {clinicos.recomendaciones_medicas ||
+                clinicos.recomendaciones ||
+                "Solicitar cita de valoración y control en su EPS."}
+            </Text>
+          )}
         </View>
 
         {/* OBSERVACIONES */}

@@ -11,6 +11,7 @@ import type {
   AtencionHCO,
   DatosAutorreporte,
   DatosClinicos,
+  NotaEvolucionHCO,
 } from "@/types/hco";
 import {
   SINTOMAS_AUTORREPORTE,
@@ -196,18 +197,22 @@ const ANTECEDENTES_LABELS: Array<{
   { key: "farmacologicos", label: "Farmacológicos (medicamentos actuales)" },
   { key: "alergicos", label: "Alérgicos (medicamentos, alimentos, otros)" },
   { key: "hospitalizaciones", label: "Hospitalizaciones" },
-  { key: "salud_mental", label: "Salud mental (psicología / psiquiatría)" },
+  { key: "salud_mental", label: "Psiquiátricos / Salud mental" },
   { key: "transfusiones", label: "Transfusiones" },
+  { key: "fobias", label: "Fobias" },
+  { key: "otros", label: "Otros antecedentes personales" },
 ];
 
 export function HistoriaClinicaPDF({
   atencion,
   autorreporte,
   clinicos,
+  notasEvolucion = [],
 }: {
   atencion: AtencionHCO;
   autorreporte: DatosAutorreporte;
   clinicos: DatosClinicos;
+  notasEvolucion?: NotaEvolucionHCO[];
 }) {
   const edad = calcularEdad(atencion.paciente?.fecha_nacimiento);
   const imc = calcularIMC(
@@ -1218,6 +1223,34 @@ export function HistoriaClinicaPDF({
             </View>
           </View>
         </View>
+
+        {/* 14. NOTAS ACLARATORIAS / EVOLUCIONES / ÓRDENES MÉDICAS */}
+        {notasEvolucion.length > 0 && (
+          <View wrap={false}>
+            <Text style={styles.sectionBar}>
+              14. NOTAS ACLARATORIAS, EVOLUCIONES Y ÓRDENES MÉDICAS
+            </Text>
+            <View style={styles.table}>
+              {notasEvolucion.map((n, idx) => (
+                <View
+                  key={n.id}
+                  style={
+                    idx === notasEvolucion.length - 1
+                      ? styles.trLast
+                      : styles.tr
+                  }
+                >
+                  <Text style={[styles.labelCell, { width: "26%" }]}>
+                    {n.tipo} · {new Date(n.created_at).toLocaleDateString("es-CO")}
+                  </Text>
+                  <Text style={[styles.valCellNoRight, { width: "74%" }]}>
+                    {n.contenido}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
 
         {/* PIE DE PÁGINA NUMERADO CON SELLO DE TIEMPO */}
         <View style={styles.pageFooter} fixed>

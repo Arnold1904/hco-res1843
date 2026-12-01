@@ -186,6 +186,7 @@ export const RIESGOS_GTC45 = [
 ] as const;
 
 export const EPP_COMUNES = [
+  "Ninguno",
   "Casco de seguridad",
   "Gafas de seguridad / monogafas",
   "Protección auditiva (inserción / copa)",
@@ -210,6 +211,42 @@ export const ENFASIS_OCUPACIONALES = [
   "Exposición a Químicos",
   "Radiaciones Ionizantes",
   "Trabajo con Pantallas / Visual",
+  "Actividades Subacuáticas",
+  "Cardiovascular",
+  "Vestibular",
+  "Actividad Deportiva",
+] as const;
+
+export const ANTECEDENTES_FAMILIARES_CATALOGO = [
+  { key: "asma", label: "Asma" },
+  { key: "cancer", label: "Cáncer" },
+  { key: "diabetes", label: "Diabetes" },
+  { key: "enfermedad_coronaria", label: "Enfermedad coronaria" },
+  { key: "acv", label: "ACV (Accidente cerebrovascular)" },
+  { key: "hipertension", label: "Hipertensión arterial (HTA)" },
+  { key: "colagenosis", label: "Colagenosis / autoinmunes" },
+  { key: "patologias_tiroideas", label: "Patologías tiroideas" },
+  { key: "otros", label: "Otros antecedentes familiares" },
+] as const;
+
+export const METODOS_PLANIFICACION = [
+  "Barrera",
+  "Inyectable",
+  "Subdérmico",
+  "Intrauterino",
+  "Anticonceptivos",
+  "Otros",
+] as const;
+
+export const AREAS_CRITERIOS_EMPRESA = [
+  { key: "laboratorios", label: "Laboratorios clínicos" },
+  { key: "audiometria", label: "Audiometría" },
+  { key: "optometria", label: "Optometría / Visiometría" },
+  { key: "electrocardiograma", label: "Electrocardiograma (EKG)" },
+  { key: "espirometria", label: "Espirometría" },
+  { key: "osteomuscular", label: "Examen físico — Osteomuscular" },
+  { key: "cardiovascular", label: "Examen físico — Cardiovascular" },
+  { key: "alturas", label: "Criterio Trabajo en Alturas" },
 ] as const;
 
 export const CONCEPTOS_APTITUD = [
@@ -295,14 +332,22 @@ export const SINTOMAS_AUTORREPORTE = [
 ] as const;
 
 export const SISTEMAS_REVISION = [
-  { key: "neurologico", label: "Neurológico (cefalea, mareo, vértigo)" },
-  { key: "organos_sentidos", label: "Órganos de los sentidos (visión, audición)" },
-  { key: "cardiopulmonar", label: "Cardiopulmonar (disnea, tos, dolor torácico)" },
-  { key: "gastrointestinal", label: "Gastrointestinal (dolor abdominal, reflujo)" },
-  { key: "osteomuscular", label: "Osteomuscular (dolor lumbar, cuello, extremidades)" },
-  { key: "genitourinario", label: "Genitourinario (molestias urinarias)" },
-  { key: "dermatologico", label: "Piel y faneras (brotes, prurito)" },
-  { key: "psicosocial_sueno", label: "Estado de ánimo y sueño" },
+  { key: "cabeza", label: "Cabeza" },
+  { key: "oidos", label: "Oídos" },
+  { key: "ojos", label: "Ojos" },
+  { key: "nariz", label: "Nariz" },
+  { key: "boca", label: "Boca" },
+  { key: "garganta", label: "Garganta" },
+  { key: "cuello", label: "Cuello" },
+  { key: "endocrino", label: "Endocrino" },
+  { key: "circulatorio", label: "Circulatorio" },
+  { key: "respiratorio", label: "Respiratorio" },
+  { key: "gastrointestinal", label: "Gastrointestinal" },
+  { key: "genitourinario", label: "Genitourinario" },
+  { key: "osteomuscular", label: "Osteomuscular" },
+  { key: "nervioso", label: "Nervioso" },
+  { key: "psiquiatrico", label: "Psiquiátrico" },
+  { key: "piel_anexos", label: "Piel y anexos" },
 ] as const;
 
 export const SISTEMAS_EXAMEN_FISICO_LABELS: Record<string, string> = {
@@ -377,8 +422,16 @@ export const DEFAULT_AUTORREPORTE: DatosAutorreporte = {
     hospitalizaciones: { tiene: "No", detalle: "", verificacion: "Verificado" },
     salud_mental: { tiene: "No", detalle: "", verificacion: "Verificado" },
     transfusiones: { tiene: "No", detalle: "", verificacion: "Verificado" },
+    fobias: { tiene: "No", detalle: "", verificacion: "Verificado" },
+    otros: { tiene: "No", detalle: "", verificacion: "Verificado" },
   },
   antecedentes_familiares: { tiene: "No", detalle: "", verificacion: "Verificado" },
+  antecedentes_familiares_detalle: Object.fromEntries(
+    ANTECEDENTES_FAMILIARES_CATALOGO.map((f) => [
+      f.key,
+      { tiene: "No" as const, detalle: "", verificacion: "Verificado" as const },
+    ])
+  ),
   gineco_obstetricos: {
     menarquia: "",
     ciclos: "Regulares",
@@ -387,22 +440,35 @@ export const DEFAULT_AUTORREPORTE: DatosAutorreporte = {
     partos: "0",
     abortos: "0",
     cesareas: "0",
+    legrados: "0",
+    ectopicos: "0",
     vivos: "0",
     planifica: "No",
-    metodo_planificacion: "",
+    metodo_planificacion: "Barrera",
+    citologia_realizada: "No",
     ultima_citologia: "",
     resultado_citologia: "Normal",
     mamografia: "No",
     resultado_mamografia: "",
     gestacion_actual: "No",
   },
+  actividad_fisica_detalle: {
+    manual: { tiene: "No", detalle: "" },
+    deportes: { tiene: "No", detalle: "" },
+    deportes_choque: { tiene: "No", detalle: "" },
+    oficios_domesticos: { tiene: "No", detalle: "" },
+  },
   habitos: {
     tabaco: "No",
     tabaco_detalle: "",
     cigarrillos_dia: "",
     anios_fumando: "",
-    alcohol: "No",
+    vaper: "No",
+    vaper_detalle: "",
+    alcohol: "No consume",
+    alcohol_detalle: "",
     spa: "No",
+    spa_detalle: "",
     actividad_fisica: "No",
     actividad_frecuencia: "",
     horas_sueno: "7",
@@ -410,10 +476,15 @@ export const DEFAULT_AUTORREPORTE: DatosAutorreporte = {
   },
   vacunas: {
     tetanos: "No sabe",
+    tetanos_dosis1: false,
+    tetanos_dosis2: false,
+    tetanos_fecha_dosis3: "",
     fiebre_amarilla: "No sabe",
+    fiebre_amarilla_fecha: "",
     hepatitis_b: "No sabe",
+    hepatitis_c: "No sabe",
     influenza: "No sabe",
-    covid19: "Sí",
+    covid19: "Completo",
     sarampion_rubeola: "No sabe",
   },
   sintomas_actuales: DEFAULT_SINTOMAS,
@@ -552,16 +623,9 @@ export const DEFAULT_CLINICAL_DATA: DatosClinicos = {
     temperatura_c: "",
     lateralidad: "Derecho",
   },
-  revision_sistemas: {
-    neurologico: "Niega",
-    organos_sentidos: "Niega",
-    cardiopulmonar: "Niega",
-    gastrointestinal: "Niega",
-    osteomuscular: "Niega",
-    genitourinario: "Niega",
-    dermatologico: "Niega",
-    psicosocial_sueno: "Niega",
-  },
+  revision_sistemas: Object.fromEntries(
+    SISTEMAS_REVISION.map((s) => [s.key, "Niega"])
+  ),
   examen_fisico: EXAMEN_FISICO_POR_SEXO.M,
   maniobras: {
     phalen: "Negativo",

@@ -6,9 +6,16 @@ import {
   calcularIMC,
   clasificarTensionAHA,
   DEFAULT_AUTORREPORTE,
+  ENFASIS_OCUPACIONALES,
   formatearExposicionesPrevias,
   getDefaultClinicalData,
+  SISTEMAS_REVISION,
 } from "../hco-mvp-config";
+import {
+  esCargoAdministrativo,
+  evaluarValorLaboratorio,
+  validarDesgloseGineco,
+} from "../hco-lab-ranges";
 import {
   CATALOGO_CIE10_RES1843,
   consolidarConductaPorDiagnosticos,
@@ -196,4 +203,71 @@ test("Formateo de exposiciones previas (16 riesgos), cálculo de antigüedad y 1
   assert.equal(clin.paraclinicos.length, 15);
   assert.ok(clin.paraclinicos.some((p) => p.nombre.includes("Rx de tórax")));
   assert.ok(clin.paraclinicos.some((p) => p.nombre.includes("Alcohol y SPA")));
+});
+
+test("Motor de rangos de laboratorio clasifica Normal/Anormal y dispara CIE-10 y remisión en valores graves", () => {
+  const gliNormal = evaluarValorLaboratorio("Glicemia en ayunas", "92", "M");
+  assert.equal(gliNormal?.clasificacion, "Normal");
+  assert.equal(gliNormal?.esGrave, false);
+
+  const gliGrave = evaluarValorLaboratorio("Glicemia en ayunas", "215", "M");
+  assert.equal(gliGrave?.clasificacion, "Anormal");
+  assert.equal(gliGrave?.codigoCIE10Sugerido, "E119");
+  assert.equal(gliGrave?.esGrave, true);
+  assert.equal(gliGrave?.remisionSugerida, "Medicina interna");
+
+  const hbAnemiaMujer = evaluarValorLaboratorio("Hemograma / Cuadro hemático", "10.5", "F");
+  assert.equal(hbAnemiaMujer?.clasificacion, "Anormal");
+  assert.equal(hbAnemiaMujer?.codigoCIE10Sugerido, "D509");
+
+  const colAlto = evaluarValorLaboratorio("Perfil lipídico", "255", "M");
+  assert.equal(colAlto?.clasificacion, "Anormal");
+  assert.equal(colAlto?.codigoCIE10Sugerido, "E785");
+});
+
+test("Reglas de negocio: cargo administrativo, desglose gineco-obstétrico, 16 órganos y 15 énfasis", () => {
+  assert.equal(esCargoAdministrativo("Auxiliar administrativo"), true);
+  assert.equal(esCargoAdministrativo("Ingeniero de sistemas"), true);
+  assert.equal(esCargoAdministrativo("Soldador industrial"), false);
+
+  assert.equal(
+    validarDesgloseGineco({
+      gestaciones: "0",
+      partos: "0",
+      cesareas: "0",
+      abortos: "0",
+      legrados: "0",
+      ectopicos: "0",
+    }),
+    null
+  );
+
+  assert.ok(
+    typeof validarDesgloseGineco({
+      gestaciones: "2",
+      partos: "0",
+      cesareas: "0",
+      abortos: "0",
+      legrados: "0",
+      ectopicos: "0",
+    }) === "string"
+  );
+
+  assert.equal(
+    validarDesgloseGineco({
+      gestaciones: "2",
+      partos: "1",
+      cesareas: "1",
+      abortos: "0",
+      legrados: "0",
+      ectopicos: "0",
+    }),
+    null
+  );
+
+  assert.equal(SISTEMAS_REVISION.length, 16);
+  assert.ok(ENFASIS_OCUPACIONALES.includes("Actividades Subacuáticas"));
+  assert.ok(ENFASIS_OCUPACIONALES.includes("Cardiovascular"));
+  assert.ok(ENFASIS_OCUPACIONALES.includes("Vestibular"));
+  assert.ok(ENFASIS_OCUPACIONALES.includes("Actividad Deportiva"));
 });

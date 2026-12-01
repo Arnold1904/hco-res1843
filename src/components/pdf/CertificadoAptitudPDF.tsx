@@ -273,10 +273,11 @@ export function CertificadoAptitudPDF({
           </View>
           <View style={styles.trLast}>
             <Text style={[styles.labelCell, { width: "20%" }]}>
-              Departamento / Ciudad
+              Depto / Ciudad / Modalidad
             </Text>
             <Text style={[styles.valCell, { width: "33%" }]}>
-              {departamento} / {atencion.ciudad || "No registrada"}
+              {departamento} / {atencion.ciudad || "No registrada"} (
+              {atencion.modalidad ?? "Presencial"})
             </Text>
             <Text style={[styles.labelCell, { width: "10%" }]}>Énfasis</Text>
             <Text style={[styles.valCellNoRight, { width: "37%" }]}>

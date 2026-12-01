@@ -10,22 +10,31 @@ import type {
   AtencionHCO,
   DatosAutorreporte,
   DatosClinicos,
+  NotaEvolucionHCO,
 } from "@/types/hco";
 import { Button } from "@/components/ui/button";
-import { Download, FileCheck2, FileOutput, Loader2 } from "lucide-react";
+import {
+  ClipboardList,
+  Download,
+  FileCheck2,
+  FileOutput,
+  Loader2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 export function DownloadPdfButtons({
   atencion,
   autorreporte,
   clinicos,
+  notasEvolucion = [],
 }: {
   atencion: AtencionHCO;
   autorreporte: DatosAutorreporte;
   clinicos: DatosClinicos;
+  notasEvolucion?: NotaEvolucionHCO[];
 }) {
   const [downloading, setDownloading] = useState<
-    "certificado" | "hco" | "remision" | null
+    "certificado" | "hco" | "remision" | "orden" | null
   >(null);
 
   const docNumber = atencion.paciente?.documento || String(atencion.codigo);
@@ -80,6 +89,7 @@ export function DownloadPdfButtons({
           atencion={atencion}
           autorreporte={autorreporte}
           clinicos={clinicos}
+          notasEvolucion={notasEvolucion}
         />
       ).toBlob();
       triggerDownload(
@@ -111,6 +121,8 @@ export function DownloadPdfButtons({
           atencion={atencion}
           autorreporte={autorreporte}
           clinicos={clinicos}
+          modo="remision"
+          notasEvolucion={notasEvolucion}
         />
       ).toBlob();
       triggerDownload(
@@ -128,6 +140,39 @@ export function DownloadPdfButtons({
         err instanceof Error
           ? err.message
           : "Error generando PDF de remisión";
+      toast.error(msg);
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const handleDownloadOrdenMedica = async () => {
+    setDownloading("orden");
+    try {
+      const blob = await pdf(
+        <RemisionPDF
+          atencion={atencion}
+          autorreporte={autorreporte}
+          clinicos={clinicos}
+          modo="orden"
+          notasEvolucion={notasEvolucion}
+        />
+      ).toBlob();
+      triggerDownload(
+        blob,
+        `Orden_Medica_${docNumber}_HCO${atencion.codigo}.pdf`
+      );
+      await registrarEventoAuditoria({
+        atencionId: atencion.id,
+        accion: "descarga_pdf_orden_medica",
+        detalle: { codigo: atencion.codigo },
+      });
+      toast.success("Orden Médica descargada.");
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Error generando PDF de orden médica";
       toast.error(msg);
     } finally {
       setDownloading(null);
@@ -174,7 +219,21 @@ export function DownloadPdfButtons({
         ) : (
           <FileOutput className="h-4 w-4" />
         )}
-        Orden de Remisión (Trabajador)
+        Remisión (Trabajador)
+      </Button>
+
+      <Button
+        type="button"
+        variant="outline"
+        onClick={handleDownloadOrdenMedica}
+        disabled={downloading !== null}
+      >
+        {downloading === "orden" ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <ClipboardList className="h-4 w-4" />
+        )}
+        Orden Médica
       </Button>
     </div>
   );
